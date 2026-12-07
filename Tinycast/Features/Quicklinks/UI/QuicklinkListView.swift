@@ -203,7 +203,7 @@ private struct QuicklinkInfoSection: View {
             rows.append(
                 InfoRow(
                     label: String(localized: "Open With"),
-                    value: AppPresentation.resolve(bundleID: bundleID, in: appIndex).name))
+                    value: appIndex.apps.first { $0.bundleID == bundleID }?.name ?? bundleID))
         }
         if let keycaps = hotKeys.binding(for: .quicklink(id: quicklink.id))?.keycaps {
             rows.append(InfoRow(label: String(localized: "Shortcut"), keycaps: keycaps))

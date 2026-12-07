@@ -11,12 +11,12 @@ struct SettingsFileTests {
         testValues()
         testFormat()
         testParseIssues()
-        try await testRepository()
+        try testTOML()
+        try testExampleTOML()
+        try testRetiredEmojiSettings()
+        try await testReadOnlyRepository()
         try testCommit()
-        try testReplace()
         try testUnreadable()
-        try testSymlink()
-        try testContentFolders()
         testPaths()
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
@@ -27,8 +27,8 @@ struct SettingsFileTests {
 
     private static func testLayout() {
         let malformed = SettingsFileKey.allCases.filter { key in
-            key.rawValue.split(separator: ".", omittingEmptySubsequences: false).count != 2
-                || key.section.isEmpty || key.name.isEmpty
+            key != .applications && (key.rawValue.split(separator: ".", omittingEmptySubsequences: false).count != 2
+                || key.section.isEmpty || key.name.isEmpty)
         }
         check("every key is one section and one name", malformed.isEmpty)
 
@@ -42,12 +42,10 @@ struct SettingsFileTests {
         }
         check("each section's keys are declared together", reopened.isEmpty)
         check(
-            "sections follow the Settings sidebar",
+            "the file only declares supported feature sections",
             SettingsFileKey.sections == [
                 "general", "appearance", "hyperKey", "calculator", "search", "applications",
-                "systemSettings", "systemActions", "commands", "quicklinks", "appleShortcuts", "ai",
-                "quickActions", "dictation", "fileSearch", "notes", "snippets", "navigation",
-                "windowManagement", "clipboard", "emoji", "calendar", "extensions"
+                "quicklinks", "navigation", "windowManagement", "clipboard"
             ])
 
         // A file that could switch one of these on would grant what only the app may ask for.
@@ -112,35 +110,30 @@ struct SettingsFileTests {
         let values: [SettingsFileKey: SettingsFileJSON] = [
             .windowShortcuts: .object([]),
             .autoSwitchInputSource: .null,
-            .searchScopes: .array(["/Applications", "~/Applications"]),
-            .showInMenuBar: true,
-            .automaticallyCheckForUpdates: false,
+            .applications: .object(["com.example.app": .object([])]),
+            .clipboardEnabled: true,
             .escapeKeyBehavior: "say \"hi\"\\ / é\n\t\u{01}",
-            .fileSearchIgnorePatterns: .array([]),
+            .clipboardDisabledApps: .array([]),
             .popToRootTimeout: 5,
             .windowGap: .number(-1.5)
         ]
         let golden = """
             {
               "general": {
-                "showInMenuBar": true,
-                "automaticallyCheckForUpdates": false,
                 "popToRootSeconds": 5,
                 "escapeKeyBehavior": "say \\"hi\\"\\\\ / é\\n\\t\\u0001",
                 "autoSwitchInputSource": null
               },
               "applications": {
-                "searchScopes": [
-                  "/Applications",
-                  "~/Applications"
-                ]
-              },
-              "fileSearch": {
-                "ignorePatterns": []
+                "com.example.app": {}
               },
               "windowManagement": {
                 "gap": -1.5,
                 "shortcuts": {}
+              },
+              "clipboard": {
+                "enabled": true,
+                "disabledApps": []
               }
             }
 
@@ -171,19 +164,84 @@ struct SettingsFileTests {
             check("a file that is not an object throws", error == .notAnObject(nil))
         }
 
-        let text = #"{"bogus": {}, "general": {"nope": 1, "showInMenuBar": false}, "notes": 3}"#
+        let text = #"{"bogus": {}, "general": {"nope": 1}, "clipboard": {"enabled": false}, "appearance": 3}"#
         let parsed = try? SettingsFileFormat.parse(Data(text.utf8))
-        check("a known key reads", parsed?.values[.showInMenuBar] == false)
+        check("a known key reads", parsed?.values[.clipboardEnabled] == false)
         check(
             "unknown sections and keys, and a section that is no object, are each reported",
             parsed?.issues == [
-                .unknownSetting("bogus"), .unknownSetting("general.nope"), .notAnObject("notes")
+                .notAnObject("appearance"), .unknownSetting("bogus"), .unknownSetting("general.nope")
             ])
         check(
             "the HUD line names the first issue and counts the rest",
             SettingsFileIssue.summary([.unknownSetting("a.b"), .unwritable])
                 == "settings.json: unknown setting “a.b” (+1 more)")
         check("no issues, no HUD", SettingsFileIssue.summary([]) == nil)
+    }
+
+    private static func testTOML() throws {
+        let text = """
+            # User configuration
+            [general]
+            language = 'es'
+            launcherShortcut = "cmd+space"
+            reloadShortcut = "ctrl+option+cmd+r"
+            autoSwitchInputSource = { unset = true }
+            [clipboard]
+            disabledApps = [
+              "com.example.hidden", # Comments can go inside arrays
+              'com.example.other',
+            ]
+            [applications."com.example.app"]
+            shortcut = "option+\\u0069"
+            [[windowManagement.customSizes]]
+            name = "Reading"
+            width = "72%"
+            height = 900
+            """
+        let parsed = try SettingsFileFormat.parse(Data(text.utf8), fileExtension: "toml")
+        check("TOML uses the JSON bindings", parsed.issues.isEmpty && parsed.values[.language] == "es")
+        check("TOML has an explicit clear value", parsed.values[.autoSwitchInputSource] == .null)
+        check(
+            "TOML reads quoted keys and Unicode escapes",
+            parsed.values[.applications]?["com.example.app"]?["shortcut"] == "option+i")
+        check("TOML arrays accept comments and trailing commas", parsed.values[.clipboardDisabledApps]?.items?.count == 2)
+        check("TOML reads the reload shortcut", parsed.values[.reloadShortcut] == "ctrl+option+cmd+r")
+        check("array tables support window sizes", parsed.values[.customWindowSizes]?.items?.first?["height"] == 900)
+
+        do {
+            let duplicate = "[general]\nlanguage = 'es'\nlanguage = 'en'\n"
+            _ = try SettingsFileFormat.parse(Data(duplicate.utf8), fileExtension: "toml")
+            check("duplicate TOML keys are rejected", false)
+        } catch {
+            check("duplicate TOML keys report the offending line", error == .invalidTOML(3))
+        }
+    }
+
+    private static func testExampleTOML() throws {
+        let url = URL(filePath: "settings.example.toml")
+        let parsed = try SettingsFileFormat.parse(Data(contentsOf: url), fileExtension: url.pathExtension)
+        check("the example configuration reads without issues", parsed.issues.isEmpty)
+        check("the example configuration registers apps", parsed.values[.applications] != nil)
+        check("the example configuration keeps clipboard history off", parsed.values[.clipboardEnabled] == false)
+    }
+
+    private static func testRetiredEmojiSettings() throws {
+        let old = Data("""
+            {"emoji":{"gridColumns":8},"general":{"automaticallyCheckForUpdates":true,"supportReminders":true},
+            "appearance":{"compactBarCommands":[
+            "command:search-emoji","command:clipboard-history"]},"clipboard":{"enabled":true}}
+            """.utf8)
+        guard let cleaned = RetiredSettingsMigration.cleanJSON(old) else {
+            return check("old Emoji settings are removed", false)
+        }
+        let parsed = try SettingsFileFormat.parse(cleaned)
+        check("old Emoji keys are removed", parsed.issues.isEmpty)
+        check("remaining compact shortcuts retain their order", parsed.values[.compactBarCommands]?.items == [
+            "command:clipboard-history"
+        ])
+        check("other preferences survive the migration", parsed.values[.clipboardEnabled] == true)
+        check("the migration only changes a file once", RetiredSettingsMigration.cleanJSON(cleaned) == nil)
     }
 
     // MARK: - Repository
@@ -193,104 +251,79 @@ struct SettingsFileTests {
         var shows = true
         var seconds = 0
         var name: String?
-        var scopes = ["/Applications"]
     }
 
     private static func bindings(_ fixture: Fixture) -> [SettingsFileBinding] {
         [
-            SettingsFileBinding(.showInMenuBar, fixture, \.shows),
+            SettingsFileBinding(.clipboardEnabled, fixture, \.shows),
             SettingsFileBinding(.popToRootTimeout, fixture, \.seconds) {
                 (0...90).contains($0) ? $0 : nil
             },
-            SettingsFileBinding(.autoSwitchInputSource, fixture, \.name),
-            SettingsFileBinding(.searchScopes, fixture, \.scopes)
+            SettingsFileBinding(.autoSwitchInputSource, fixture, \.name)
         ]
     }
 
-    private static func testRepository() async throws {
+    private static func testReadOnlyRepository() async throws {
         let folder = scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appending(path: "tinycast/settings.json")
+        let url = folder.appending(path: "settings.toml")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        let first = Fixture()
-        first.seconds = 15
-        SettingsFileRepository(fileURL: url, bindings: bindings(first)).start(importing: true)
-        check(
-            "a missing file is written from the current settings, folder and all",
-            contents(of: url).contains(#""popToRootSeconds": 15"#))
-
-        let edited = #"{"general": {"showInMenuBar": false, "popToRootSeconds": 30}}"#
-        try write(edited, to: url)
         let fixture = Fixture()
-        fixture.scopes = ["/Custom"]
-        let synced = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
-        var reported: [[SettingsFileIssue]] = []
-        synced.onIssues = { reported.append($0) }
-        synced.start(importing: true)
-        check("an import sets what the file names", !fixture.shows && fixture.seconds == 30)
-        check("a key the file leaves out keeps its value", fixture.scopes == ["/Custom"])
-        check("an import leaves the file as it was written", contents(of: url) == edited)
-        check("a clean import reports nothing", reported.isEmpty)
+        let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
+        repository.reload(reportMissing: false)
+        check("read-only startup leaves a missing file absent", !FileManager.default.fileExists(atPath: url.path))
 
-        try write(#"{"general": {"showInMenuBar": false, "popToRootSeconds": 999}}"#, to: url)
-        await settle { !reported.isEmpty }
-        check("a rejected value keeps the current one", fixture.seconds == 30)
-        check("a rejected value is reported", reported.last == [.invalidValue(.popToRootTimeout)])
+        let initial = "[general]\npopToRootSeconds = 15\n"
+        try write(initial, to: url)
+        check("manual reload can read a file created after startup", repository.reload())
+        check("the new file applies", fixture.seconds == 15)
 
-        try write(#"{"general": {"popToRootSeconds": 45}}"#, to: url)
-        await settle { fixture.seconds == 45 }
-        check("an edit made elsewhere applies", fixture.seconds == 45)
-        check("a key removed from the file keeps its value", !fixture.shows)
+        let config = folder.appending(path: "config")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let link = config.appending(path: "settings.toml")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let restarted = Fixture()
+        let reopened = SettingsFileRepository(fileURL: link, bindings: bindings(restarted))
+        reopened.reload(reportMissing: false)
+        check("read-only startup loads an existing file synchronously", restarted.seconds == 15)
 
-        fixture.seconds = 60
-        await settle(within: .seconds(2)) { contents(of: url).contains(#""popToRootSeconds": 60"#) }
-        check("a change is saved", contents(of: url).contains(#""popToRootSeconds": 60"#))
-        check("with every other key written back", contents(of: url).contains(#""searchScopes""#))
-        let issuesBeforeEcho = reported.count
-        try await Task.sleep(for: .milliseconds(400))
-        check(
-            "the monitor's echo of a save is not taken for an edit",
-            reported.count == issuesBeforeEcho)
-        check("and changes nothing", fixture.seconds == 60 && !fixture.shows)
+        let changed = "[general]\npopToRootSeconds = 30\n"
+        try write(changed, to: url)
+        try await Task.sleep(for: .milliseconds(500))
+        check("saving does not reload Dev", restarted.seconds == 15)
+        check("manual reload reads an atomic edit", reopened.reload())
+        check("manual reload applies the edit", restarted.seconds == 30)
 
-        fixture.name = "ABC"
-        // Long enough for the change to schedule its save, well short of the save's own delay.
-        try await Task.sleep(for: .milliseconds(50))
-        synced.flush()
-        check("flush writes a pending change at once", contents(of: url).contains(#""ABC""#))
+        restarted.seconds = 60
+        check("manual reload reapplies unchanged bytes", reopened.reload())
+        check("manual reload restores the file value", restarted.seconds == 30)
+        restarted.seconds = 60
+        try await Task.sleep(for: .milliseconds(500))
+        check("read-only mode never writes local changes back", contents(of: url) == changed)
+        try write("[general]\npopToRootSeconds =\n", to: url)
+        check("manual reload rejects invalid TOML", !reopened.reload())
+        check("invalid TOML preserves current settings", restarted.seconds == 60)
     }
 
     private static func testCommit() throws {
         let folder = scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "settings.json")
-        try write(#"{"general": {"showInMenuBar": false}}"#, to: url)
+        try write(#"{"clipboard": {"enabled": false}}"#, to: url)
 
         let fixture = Fixture()
         var shownAtCommit: Bool?
-        let moved = SettingsFileIssue.invalidEntry(.showInMenuBar, "moved")
+        let moved = SettingsFileIssue.invalidEntry(.clipboardEnabled, "moved")
         let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture)) {
             shownAtCommit = fixture.shows
             return [moved]
         }
         var reported: [[SettingsFileIssue]] = []
         repository.onIssues = { reported.append($0) }
-        repository.start(importing: true)
+        repository.reload(reportMissing: false)
         check("commit runs once every key has applied", shownAtCommit == false)
         check("and what it reports joins the file's issues", reported == [[moved]])
-    }
-
-    private static func testReplace() throws {
-        let folder = scratchFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appending(path: "settings.json")
-        try write(#"{"general": {"popToRootSeconds": 30}}"#, to: url)
-        let fixture = Fixture()
-        SettingsFileRepository(fileURL: url, bindings: bindings(fixture)).start(importing: false)
-        check("replacing takes nothing from the file", fixture.seconds == 0)
-        check(
-            "and writes the current settings over it",
-            contents(of: url).contains(#""popToRootSeconds": 0"#))
     }
 
     private static func testUnreadable() throws {
@@ -302,87 +335,25 @@ struct SettingsFileTests {
         let repository = SettingsFileRepository(fileURL: url, bindings: bindings(Fixture()))
         var reported: [[SettingsFileIssue]] = []
         repository.onIssues = { reported.append($0) }
-        repository.start(importing: true)
+        repository.reload(reportMissing: false)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         check("a file that can't be read is reported", reported == [[.unreadable]])
         check("and never replaced", contents(of: url) == "{}")
     }
 
-    private static func testSymlink() throws {
-        let folder = scratchFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let target = folder.appending(path: "dotfiles/settings.json")
-        let link = folder.appending(path: "config/settings.json")
-        try FileManager.default.createDirectory(
-            at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(
-            at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try write("{}", to: target)
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-
-        let fixture = Fixture()
-        fixture.seconds = 15
-        SettingsFileRepository(fileURL: link, bindings: bindings(fixture)).start(importing: false)
-        let attributes = try FileManager.default.attributesOfItem(atPath: link.path)
-        check(
-            "a symlinked file stays a symlink",
-            attributes[.type] as? FileAttributeType == .typeSymbolicLink)
-        check(
-            "and the write lands in its target",
-            contents(of: target).contains(#""popToRootSeconds": 15"#))
-    }
-
     // MARK: - Paths
-
-    private static func testContentFolders() throws {
-        let bundleID = "com.tinycast.settings-file-test.\(UUID().uuidString)"
-        let standard = AppPaths.applicationSupport(bundleID: bundleID)
-        defer { try? FileManager.default.removeItem(at: standard) }
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        check(
-            "no folder keeps notes in Application Support",
-            AppPaths.contentFolder(nil, named: "Notes", bundleID: bundleID).lastPathComponent == "Notes")
-        check(
-            "a folder under ~ reads from the home folder",
-            AppPaths.contentFolder("~/Dotfiles/notes", named: "Notes", bundleID: bundleID).path
-                == home + "/Dotfiles/notes")
-        check(
-            "a relative folder is not a folder",
-            !AppPaths.isFolderPath("notes") && !AppPaths.isFolderPath("~notes"))
-
-        let folder = scratchFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let target = folder.appending(path: "dotfiles/snippets")
-        let link = folder.appending(path: "Snippets")
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-        check(
-            "a symlinked folder resolves to its target",
-            AppPaths.contentFolder(link.path, named: "Snippets", bundleID: bundleID).path
-                == target.resolvingSymlinksInPath().path)
-
-        let defaultFolder = AppPaths.contentFolder(nil, named: "Snippets", bundleID: bundleID)
-        check(
-            "choosing the default folder stores nothing",
-            AppPaths.contentFolderSetting(for: defaultFolder, named: "Snippets", bundleID: bundleID)
-                == nil)
-        check(
-            "choosing one in the home folder stores it under ~",
-            AppPaths.contentFolderSetting(
-                for: URL(filePath: home + "/Dotfiles/snippets"), named: "Snippets", bundleID: bundleID)
-                == "~/Dotfiles/snippets")
-    }
 
     private static func testPaths() {
         let expected = [
-            ("com.abueammar.tinycast", "tinycast"), ("com.abueammar.tinycast.dev", "tinycast-dev"),
-            ("com.abueammar.tinycast.beta", "tinycast-beta"), ("org.example.cast", "org.example.cast")
+            ("dev.alejgr.tinycast", "tinycast/settings.toml"),
+            ("dev.alejgr.tinycast.dev", "tinycast-dev/settings.toml"),
+            ("dev.alejgr.tinycast.beta", "tinycast-beta/settings.toml"),
+            ("org.example.cast", "org.example.cast/settings.toml")
         ]
-        for (bundleID, folder) in expected {
+        for (bundleID, path) in expected {
             check(
-                "\(bundleID) keeps its settings in ~/.config/\(folder)",
-                AppPaths.settingsFile(bundleID: bundleID).path.hasSuffix(
-                    "/.config/\(folder)/settings.json"))
+                "\(bundleID) keeps its settings at ~/.config/\(path)",
+                AppPaths.settingsFile(bundleID: bundleID).path.hasSuffix("/.config/\(path)"))
         }
     }
 

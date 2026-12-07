@@ -54,7 +54,7 @@ only the closure wiring; the behaviour is `PaletteCoordinator`'s.
 
 Opening the app summons the launcher too: a Dock click or a second open through `handleReopen`, and a
 cold launch from Finder, Spotlight or a relaunch through `start(launchedByUser:)`. A login-item or URL
-launch shows nothing, and the very first launch shows onboarding instead.
+launch waits for an explicit request to show the palette. Tinycast opens the launcher after loading its settings file, including on first launch.
 
 ## Screens
 
@@ -65,19 +65,15 @@ Window activation does not request another search refocus after a shortcut's arg
 Closing a palette menu explicitly restores search focus after its panel returns key status.
 `prepare` is one of four motions over the screen — see [Navigation](#navigation).
 
-Hiding schedules Pop to Root Search, and `PaletteWindowController.popToRoot` is its only path: the
-palette returns to the launcher _and_ chat starts a new conversation, at once or after
-`popToRootTimeout`, unless a re-summon inside that window consumes the pending reset first. An
-unfinished chat is a thing being done, exactly like a typed query, so the screen and the conversation
-are reset together rather than the screen alone. A reply still streaming is one exception — it was
-asked for, and resetting would throw the answer away. Nothing is lost either way: a conversation is
-written to Chat History, and the AI Chat window's sidebar, as soon as it has a message. The other is
-an extension's browser sign-in: while `ExtensionManager.isSigningIn`, hiding schedules no reset and a
-re-summon counts as preserved, because a reset would stop the command and cancel its sign-in.
+Hiding the palette schedules a return to the launcher. Reopening it before the configured delay preserves the current screen.
 
 Each `PaletteMode` maps to one type conforming to `PaletteScreen`, and the protocol is what keeps the
 selection invariant honest: a screen exposes `rows` as its single source of visible order, and the
 palette indexes into it. Adding a mode means adding a conformer, not a branch in `RootPaletteView`.
+The expanded palette shares one screen snapshot across the list, action bar and header's argument
+controls. Those views observe selection separately from the panel's outer frame. The compact bar
+can render without building the result list.
+
 A chord aimed at the selected row — ⌃X, ⇧⌘F, ⌘Y and the rest — follows the same rule:
 `PaletteShortcut` recognises the key and carries its compact-bar and open-menu guards, and the screen
 answers through `perform(_:at:)`, so a new chord never adds a cast to the shell.
@@ -95,27 +91,10 @@ every screen but two: the clipboard lands past its pins
 | `.launcher`            | `LauncherScreen`            | `LauncherList`                                                                                           |
 | `.clipboard`           | `ClipboardScreen`           | `ClipboardList` + preview                                                                                |
 | `.calculatorHistory`   | `CalculatorHistoryScreen`   | `CalculatorHistoryList`                                                                                  |
-| `.emoji`               | `EmojiScreen`               | `EmojiGridView`                                                                                          |
-| `.fileSearch`          | `FileSearchScreen`          | `FileSearchList` (see [file-search.md](file-search.md))                                                  |
-| `.schedule`            | `ScheduleScreen`            | `ScheduleList` (see [calendar.md](calendar.md))                                                          |
-| `.eventEditor`         | `EventEditorScreen`         | `EventEditorView` (see [calendar.md](calendar.md#create-event))                                          |
-| `.customCommandEditor` | `CustomCommandEditorScreen` | `CustomCommandEditorView` (see [custom-commands.md](custom-commands.md#launcher-editor))                 |
-| `.customCommands`      | `CustomCommandListScreen`   | `CustomCommandList` + script preview (see [custom-commands.md](custom-commands.md#launcher-integration)) |
-| `.meetingDetails`      | `MeetingDetailsScreen`      | `MeetingDetailsView` (see [calendar.md](calendar.md#the-details-page))                                   |
-| `.uninstall`           | `UninstallScreen`           | `UninstallList` (see [uninstall.md](uninstall.md))                                                       |
 | `.quicklinks`          | `QuicklinkListScreen`       | `QuicklinkList` + preview (see [quicklinks.md](quicklinks.md#search-quicklinks))                         |
 | `.quicklinkEditor`     | `QuicklinkEditorScreen`     | `QuicklinkEditorView` (see [quicklinks.md](quicklinks.md#launcher-editor))                               |
-| `.snippets`            | `SnippetsScreen`            | `SnippetsList` + preview (see [snippets.md](snippets.md#search-snippets))                                |
-| `.snippetEditor`       | `SnippetEditorScreen`       | `SnippetEditorView` (see [snippets.md](snippets.md#launcher-editor))                                     |
-| `.dictionary`          | `DictionaryScreen`          | `DictionaryEntryView` (see [dictionary.md](dictionary.md))                                               |
-| `.extensionCommand`    | `ExtensionCommandScreen`    | `ExtensionCommandView` (see [extensions.md](extensions.md))                                              |
 
-**Tab rings the three surfaces a reader opens directly — launcher → AI chat → clipboard → launcher**
-— unless the screen claims it through `tab(at:backwards:)` (native editors and extension forms walk
-their own fields), or the selected row declares arguments, in which case it walks those fields first (see
-below); every other mode stays off the ring, and is reached by a command or a global hotkey, with
-Uninstall only from a launcher app's Actions menu, scoped to that app. Chat is skipped whole when
-`aiEnabled` is off, which leaves the launcher ↔ clipboard flip the ring replaced.
+**Tab alternates between the launcher and clipboard.** It visits a selected row's argument fields first. Other screens return to the launcher.
 
 ### Navigation
 
@@ -134,7 +113,7 @@ that returning looks like never having left — and offers four motions over it:
 | Motion                     | Meaning                                                                    |
 | -------------------------- | -------------------------------------------------------------------------- |
 | `prepare(mode:)`           | become the root: open fresh, drop the stack                                |
-| `replace(mode:)`           | swap the screen, keep what it was opened over (a new chat, not a new root) |
+| `replace(mode:)`           | swap the screen, keep what it was opened over |
 | `push(mode:)`              | open over the current screen; replace a transient native editor instead    |
 | `pushCarryingQuery(mode:)` | the same step, with the query and row kept: Tab's hop into the ring        |
 | `pop()`                    | restore the screen underneath; `false` when this one is the root           |
@@ -172,23 +151,7 @@ pops, a root one closes — so `backHelp` says which, rather than promising a st
 a close. It lights to `textPrimary` under the pointer over `Theme.Duration.hover`, and
 `HeaderBackButton` keeps that hover state to itself so the header around it never re-renders.
 
-The launcher advertises the first hop in the header — `Quick AI` beside a ⇥ key cap.
-It is drawn only when Tab really would open Quick AI, a condition read
-back out of `PaletteTabAction` rather than restated, so a hint can never promise a destination the
-key does not go to: an argument field to walk takes Tab first, and the hint steps aside for it.
-
-`PaletteTabAction` decides where Tab goes _and_ what happens to the typed text. The clipboard hands
-the query over, since one search narrows either list. **From the launcher, Tab `.ask`s** — Quick AI opens
-fresh with the typed text already sent, so one key turns a search into a question. Leaving chat is
-still a `.freshScreen`: that field holds a half-written message rather than a query, and a draft
-dropped into a filter matches nothing. `.ask` is its own case rather than a `carryQuery(.ai)` because
-the text is submitted, not seeded, and the hint reads the case back out (`== .ask`) instead of
-restating the rule.
-
-**A ring hop is a step, so Escape walks back out the way Tab came in** — launcher → chat → clipboard
-takes two presses to unwind, and the back chevron's tooltip stops promising a step it cannot take.
-The launcher is the ring's root, so the hop that closes the ring resets the stack instead of stacking
-a third screen; ringing round forever therefore never grows the stack past two.
+Tab carries the query between launcher and clipboard. Returning to the launcher clears the navigation stack.
 
 ### Inline row arguments
 
@@ -240,22 +203,16 @@ is its name. Both are set **after** `showPalette`, since `prepare` clears them.
 
 The flat `selection` index is the single source of truth for highlight / activation and **must always
 match the visible row order**, including the card at index 0 when present — the calculator's (see
-[calculator.md](calculator.md)) or the meeting join card (see [calendar.md](calendar.md)), never both.
+[calculator.md](calculator.md)) or the color card.
 
 ## The compact bar
 
 Compact is the default window mode; a stored choice of Expanded is kept. It is the launcher with an
 empty query, drawn as glass shapes over a bare window: the header row in a capsule, then one round
 button per configured `AppSettings.compactBarCommands` entry whose feature
-`AppIndex.isCommandEnabled` reports on. General settings shows **Compact Shortcuts** only
-when Compact is selected: an ordered list of zero to four unique commands, with add, replace,
-remove and move controls. The default is Clipboard History and Emoji & Symbols, both on for a new
-install, then Search Files and Search Quicklinks; Search Snippets, Show Notes, My Schedule and Quick
-AI are also available. Disabled features retain their configured positions but disappear from the
-bar until re-enabled; Settings still offers them, under **Off** in both menus and marked Off in the
-list, so a slot can be ready before its feature is.
-The ordered command identifiers persist in preferences, backups and `appearance.compactBarCommands`
-in settings.json. Invalid lists are rejected whole, and an empty array deliberately removes all slots.
+`AppIndex.isCommandEnabled` reports on. Set the ordered slots with `appearance.compactBarCommands` in TOML. The defaults are
+Clipboard History and Search Quicklinks. An empty array removes all slots. A disabled feature's slot
+reappears when the feature is enabled.
 
 Search starts selected on every presentation. Left/Right traverses Search and the visible buttons,
 stopping at either end; Down expands Search or opens the selected button, and Return opens only a
@@ -264,15 +221,13 @@ boundary-arrow hook handles navigation without moving input focus away from Sear
 and modified arrows retain their normal editing behavior.
 
 Keyboard selection tints the existing glass circle and draws its glyph in white. Symbols use
-`SymbolImage`, including the appearance-aware outline for Emoji & Symbols. Settings keeps each icon
-beside its name in a command menu, with borderless move/remove controls at the trailing edge.
+`SymbolImage`.
 The system glass material draws the selected face and contour together; no fill or stroke is painted
 over it. The glyph stays above `GlassEffectContainer` so a morph cannot smear it.
 
 Mouse and keyboard activation synchronously call `LauncherCoordinator.runCommand` in a transaction
 with animations disabled. No merge animation or delayed activation survives beneath the destination
-screen. Palette screens push over root search as before; Show Notes closes the palette and opens
-its existing window. The summon reveal still animates independently.
+screen. Palette screens push over root search. The summon reveal still animates independently.
 The compact bar lays `panelScrim` over its capsule and buttons through a mask that follows the
 reveal, as the expanded panel lays it over its glass; the selected button stays out of the mask so
 its tint reads undimmed.
@@ -375,7 +330,7 @@ the centre for the current visible frame and Interface Size instead of reusing a
 
 The position and its detent are deliberately **not** in a settings backup — they are machine-local
 geometry, the same reason the Settings window autosaves its frame instead
-([backup.md](backup.md)).
+
 
 Which display the palette anchors to depends on the **Follow the cursor across displays**
 setting (`AppSettings.openOnCursorScreen`, on by default):
@@ -478,7 +433,7 @@ Both clip to their own bounds so AppKit's visible-rect tracking area stays insid
 Without this, the unclipped form scroll view makes each text view track the entire window, and their
 cursor claims overlap even in the gaps between fields. The page itself keeps its edge dissolve.
 Each editor session mounts fresh controls; textarea undo stays local and includes placeholder inserts.
-The textarea routes undo/redo to its own manager, as the Notes editor does in a non-activating panel.
+The textarea routes undo/redo to its own manager.
 
 ## One menu at a time
 
@@ -499,7 +454,7 @@ knowing which is up. A screen supplies its rows as a `PopoverMenuContent` throug
 the default `menuContent` wraps them; a screen whose rows the palette's menu can't express overrides
 `menuContent` and hands over its own view instead — `ExtensionCommandScreen` is the only one, for
 both its ⌘K panel and its search-bar dropdown, and the reason the seam exists (see
-[extensions.md](extensions.md)). The view is a closure because `moveMenu` resolves the open menu on
+extensions.md). The view is a closure because `moveMenu` resolves the open menu on
 every arrow key and needs the row count alone. Every open path goes through `open(_:highlighting:)`
 and states where the highlight starts: the first row, except the pop-up-shaped menus — the type
 filter, the dictionary selector, the AI model and effort menus, an extension's search-bar dropdown —
@@ -523,8 +478,7 @@ title, and both hairlines are one device pixel.
 The app menu keeps its five actions in one group and caps the list at four and a half rows, leaving
 Quit partially visible above the search band until scrolling or keyboard navigation reveals it.
 Built-in action menus mark boundaries between opening or copying, managing the item, settings, and
-deletion. Menus offering one kind of action, such as calculator copies, color formats, or emoji
-transfers, keep their rows in one group.
+deletion. Menus offering one kind of action, such as calculator copies or color formats, stay in one group.
 
 Every launcher Action Menu has a native, row-height search field. Footer menus place it below their
 rows; header menus place it above them. `ActionMenuSearchQuery` folds the shared fuzzy query once per
@@ -616,9 +570,6 @@ handled in `PalettePanel.sendEvent` before `super` hands the event to the respon
   `onKeyPress(keys: ["."])` never fires. Pin (⌘.) therefore arrives through `onCommandShortcut`,
   which bumps `PaletteState.pinChordToken`; `RootPaletteView` observes that and resolves the row
   through the current screen, so **which** row gets pinned still comes from `screen.rows` alone.
-- **Emoji zoom chords.** `⌘0`, `⌘+` and `⌘-` take the same `onCommandShortcut` path on the emoji
-  screen, Shift allowed since `+` is a shifted `=`. They bump `PaletteState.emojiGridZoomToken`, and
-  `EmojiScreen.zoom` applies the same bounded change as its Actions rows.
 - **Chords the window server keeps for itself.** ⌘esc is the one that bites: macOS binds it before
   any app sees it, so unlike ⌘. there is no keystroke left for `sendEvent` to intercept — a handler
   in the responder chain compiles, runs never, and looks like a palette bug. `CommandEscapeTap`
@@ -638,7 +589,7 @@ whether macOS has claimed the chord, before assuming the handler is wrong.
 ## Emacs navigation chords
 
 ⌃N/⌃P and ⌃F/⌃B navigate exactly as ↓/↑ and →/← do. The collapsed bar uses the horizontal pair
-to select Search or a shortcut; on the emoji grid all four step the selection. Other screens leave
+to select Search or a shortcut. Other screens leave
 the horizontal pair to the caret.
 
 None of them reach `onKeyPress` on their own: AppKit's key-binding table hands the field editor
@@ -689,13 +640,7 @@ app:
 
 Both require the Accessibility permission (`Permissions.ensureAccessibility()`).
 
-Ordering the palette out makes AppKit pass key to the next of our panels that accepts it, and a
-non-activating panel holds the keyboard even while another app is active. So `hide` sets
-`NotesPanel.refusesInheritedKey` around the order-out unless `previousOwnWindow` is still visible:
-over another app the keyboard returns to that app, and a paste or the next keystroke cannot land in an
-open note. Summoned from a note, the note takes key back, so a paste lands there.
-
 The same show also mirrors that app into `PaletteState.pasteTarget` (a `PasteTarget`: localized
-name + bundle path), so Clipboard and Emoji can name it — the footer pill reads "Paste to Notes" and
+name + bundle path), so Clipboard can name it — the footer pill reads "Paste to Safari" and
 the ⌘K paste rows carry the app's icon. Resolved once per summon, never per render, and deliberately
 not cleared by `prepare` (pop-to-root resets the screen, not the target).

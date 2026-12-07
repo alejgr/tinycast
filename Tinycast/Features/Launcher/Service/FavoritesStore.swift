@@ -10,25 +10,6 @@ final class FavoritesStore {
     /// AppIndex includes this in its result key, invalidating a list when the pinning changes.
     private(set) var revision = 0
 
-    enum Item: Identifiable, Equatable, Sendable {
-        case entry(AppEntry)
-        case file(FileSearchResult)
-
-        var id: String {
-            switch self {
-            case .entry(let entry): entry.id
-            case .file(let file): "file-" + file.id
-            }
-        }
-
-        var key: String {
-            switch self {
-            case .entry(let entry): entry.preferenceKey
-            case .file(let file): file.favoriteKey
-            }
-        }
-    }
-
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         keys = defaults.stringArray(forKey: key) ?? []
@@ -37,19 +18,6 @@ final class FavoritesStore {
     func key(for app: AppEntry) -> String { app.preferenceKey }
 
     func isFavorite(_ app: AppEntry) -> Bool { keys.contains(key(for: app)) }
-
-    func isFavorite(_ file: FileSearchResult) -> Bool { keys.contains(file.favoriteKey) }
-
-    func files(homeDirectory: URL) -> [FileSearchResult] {
-        keys.compactMap { FileSearchResult(favoriteKey: $0, homeDirectory: homeDirectory) }
-    }
-
-    func orderedItems(entries: [AppEntry], files: [FileSearchResult]) -> [Item] {
-        guard !keys.isEmpty else { return [] }
-        let items = entries.map(Item.entry) + files.map(Item.file)
-        let byKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        return keys.compactMap { byKey[$0] }
-    }
 
     func replace(keys newKeys: [String]) {
         keys = newKeys
@@ -66,10 +34,6 @@ final class FavoritesStore {
 
     func toggle(_ app: AppEntry) {
         toggle(key: key(for: app))
-    }
-
-    func toggle(_ file: FileSearchResult) {
-        toggle(key: file.favoriteKey)
     }
 
     private func toggle(key: String) {

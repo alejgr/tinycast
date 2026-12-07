@@ -5,24 +5,11 @@ struct SectionHeader: View {
     let title: String
     /// The first header hugs the top; later ones get spacing above, reading as below.
     var isFirst = false
-    var configure: (() -> Void)?
-    var configureHelp = String(localized: "Configure…")
 
     var body: some View {
-        HStack(spacing: metrics.spacing.sm) {
-            Text(title)
-                .lineLimit(1)
-            if let configure {
-                Button(action: configure) {
-                    Image(systemName: "gearshape")
-                        .imageScale(.small)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(configureHelp)
-            }
-            Spacer(minLength: 0)
-        }
+        Text(title)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         .font(metrics.typography.sectionHeader)
         .foregroundStyle(.secondary)
         .padding(.horizontal, metrics.spacing.md)

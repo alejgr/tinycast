@@ -119,9 +119,6 @@ struct CommandOutputView: View {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.sm) {
                 Text(hint)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Open Settings") { presenter.showCommandSettings() }
-                    .buttonStyle(.link)
-                    .fixedSize()
             }
         }
     }

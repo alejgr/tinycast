@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The root search: favorites, meetings, suggestions, then one section per kind, led by any card.
+/// The root search: favorites, suggestions, then one section per kind, led by any card.
 struct LauncherScreen: PaletteScreen {
     let appIndex: AppIndex
     let favorites: FavoritesStore
@@ -9,35 +9,19 @@ struct LauncherScreen: PaletteScreen {
     let vm: PaletteState
     /// Sampled by `openActions`, so Restart and Quit can't move while the menu is up.
     let running: Bool
-    /// The join card's meeting, resolved by the coordinator; nil unless one is due.
-    let meeting: MeetingEvent?
-    let now: Date
     let openActions: () -> Void
     let openArgumentOptions: (String) -> Void
     /// Called when an action reorders the list, so the highlight scrolls back into view.
     let scrollToFollow: () -> Void
 
-    private let results: [AppEntry]
-    private let calc: CalcResult?
-    private let color: ColorValue?
-    /// Only the empty query pins favorites — a category shows its sections without one of its own.
-    private let pinsFavorites: Bool
-    private let pinnedFavorites: [FavoritesStore.Item]
-    /// How many follow the favorites as Meetings; zero unless the field is empty.
-    private let meetingCount: Int
-    /// How many follow the meetings as Suggestions; zero unless the field is empty.
-    private let suggestionCount: Int
-    private let matchCount: Int
-    private let files: [FileSearchResult]
-    /// The `Use "…" with` section, below every result; empty unless something is typed.
-    private let fallbacks: [(fallback: Fallback, entry: AppEntry)]
-    /// Resolved in `init`: the palette indexes this several times per event, so it can't recompute.
-    let rows: [Row]
+    private let snapshot: LauncherRows
+    var rows: [Row] { snapshot.selectable }
+    private var pinnedFavorites: [AppEntry] { snapshot.favorites }
+    private var leadCard: LauncherRows.Card? { snapshot.card }
 
     init(
         appIndex: AppIndex, favorites: FavoritesStore, visibility: VisibilityStore,
-        currencyRates: CurrencyRateStore, core: AppCore, vm: PaletteState, running: Bool,
-        meeting: MeetingEvent?, now: Date,
+        core: AppCore, vm: PaletteState, running: Bool,
         openActions: @escaping () -> Void, openArgumentOptions: @escaping (String) -> Void,
         scrollToFollow: @escaping () -> Void
     ) {
@@ -47,122 +31,25 @@ struct LauncherScreen: PaletteScreen {
         self.core = core
         self.vm = vm
         self.running = running
-        self.now = now
         self.openActions = openActions
         self.openArgumentOptions = openArgumentOptions
         self.scrollToFollow = scrollToFollow
 
-        // Listed even when hidden from search: the shortcut that opened it must still be answered.
-        let pinned = vm.argumentEntryID.flatMap(core.customCommands.command(entryID:))
-            .map(AppEntry.init).flatMap { $0.name == vm.query ? $0 : nil }
-        let ordered =
-            pinned.map { AppIndex.Results(entries: [$0], matchCount: 1) }
-            ?? appIndex.orderedResults(
-                query: vm.query, visibility: visibility, favorites: favorites, hotKeys: core.hotKeys)
-        var results = ordered.entries
-        var matchCount = ordered.matchCount
-        // A typed web address leads: nothing the index holds answers it better.
-        if pinned == nil, let browser = CommandCatalog.openInBrowser(for: vm.query),
-            visibility.isVisible(browser)
-        {
-            results.insert(browser, at: 0)
-            matchCount += 1
-        }
-        // No card over a pinned row: its fields hang off the selection, which must start on it.
-        let calc =
-            pinned == nil
-            ? CalcMemo.evaluate(vm.query, rates: currencyRates.rates, format: core.calcNumberFormat) : nil
-        // After the calculator: `#FF5733` is never arithmetic, so the two can't both answer.
-        let color = calc == nil && pinned == nil ? ColorValue.parse(vm.query) : nil
-        let files = pinned == nil ? core.fileSearchCoordinator.launcherFiles(for: vm.query) : []
-        let fallbacks = core.fallbackCoordinator.entries(for: vm.query)
-        let pinsFavorites = vm.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let pinnedFavorites = favorites.orderedItems(
-            entries: Array(results.prefix(ordered.favoriteCount)),
-            files: pinsFavorites ? core.fileSearchCoordinator.favoriteFiles : [])
-        results.removeFirst(ordered.favoriteCount)
-        let entries =
-            pinnedFavorites.map(Row.init) + results.map(Row.entry) + files.map(Row.file)
-            + fallbacks.map { Row.fallback($0.fallback, $0.entry) }
-        // At most one of them leads, so the flat index keeps a single-row offset.
-        let meeting = pinsFavorites ? meeting : nil
-        self.meeting = meeting
-        self.results = results
-        self.calc = calc
-        self.files = files
-        self.fallbacks = fallbacks
-        self.color = color
-        self.pinsFavorites = pinsFavorites
-        self.pinnedFavorites = pinnedFavorites
-        self.meetingCount = pinsFavorites ? ordered.meetingCount : 0
-        self.suggestionCount = pinsFavorites ? ordered.suggestionCount : 0
-        self.matchCount = matchCount
-        if let calc {
-            self.rows = [.calc(calc)] + entries
-        } else if let color {
-            self.rows = [.color(color)] + entries
-        } else if let meeting {
-            self.rows = [.meeting(meeting)] + entries
-        } else {
-            self.rows = entries
-        }
+        snapshot = core.launcherCoordinator.rows(query: vm.query, pinnedEntryID: vm.argumentEntryID)
     }
 
-    /// The card is a row like any other, so the flat selection indexes `rows` with no offset.
-    enum Row: Equatable, Identifiable {
-        case calc(CalcResult)
-        case meeting(MeetingEvent)
-        case color(ColorValue)
-        case entry(AppEntry)
-        /// Prefixed, because an application's entry id is the same bundle path a file hit carries.
-        case file(FileSearchResult)
-        /// Prefixed, because the same command can also be a ranked hit above its own fallback row.
-        case fallback(Fallback, AppEntry)
-
-        init(_ favorite: FavoritesStore.Item) {
-            switch favorite {
-            case .entry(let entry): self = .entry(entry)
-            case .file(let file): self = .file(file)
-            }
-        }
-
-        var favoriteKey: String? {
-            switch self {
-            case .entry(let entry):
-                CommandCatalog.isQueryDriven(entry) ? nil : entry.preferenceKey
-            case .file(let file): file.favoriteKey
-            default: nil
-            }
-        }
-
-        var id: String {
-            switch self {
-            case .calc: return "calc-card"
-            case .meeting: return "meeting-card"
-            case .color: return "color-card"
-            case .entry(let app): return app.id
-            case .file(let result): return "file-" + result.id
-            case .fallback(let fallback, _): return "fallback-" + fallback.id
-            }
-        }
-    }
+    typealias Row = LauncherRows.Option
 
     /// The pill carries no selection, so the screen applies the clamp the palette applies.
     private var clampedSelection: Int {
-        let count = rows.count
-        return count == 0 ? 0 : min(max(vm.selection, 0), count - 1)
+        vm.clampedSelection(count: rows.count)
     }
 
     var primaryActionTitle: String {
         switch row(at: clampedSelection) {
         case .calc: return String(localized: "Copy Answer")
         case .color: return String(localized: "Copy Color")
-        case .meeting(let meeting):
-            return meeting.link == nil
-                ? String(localized: "Open in Calendar") : String(localized: "Join Meeting")
         case .entry(let app): return app.kind.descriptor.openVerb.resolved()
-        case .file(let result):
-            return result.isDirectory ? String(localized: "Open Folder") : String(localized: "Open File")
         case .fallback(let fallback, _): return fallback.openVerb
         case nil: return String(localized: "Open Application")
         }
@@ -192,16 +79,7 @@ struct LauncherScreen: PaletteScreen {
                 metrics: core.settings.interfaceSize.metrics, focus: focus,
                 onSubmit: { activate(at: selection) })
         }
-        return ExtensionArgumentsAccessory.make(
-            entry: entry, coordinator: core.extensionCoordinator,
-            values: { name in headerFieldBinding(entry: entry, name: name) },
-            focus: focus, metrics: core.settings.interfaceSize.metrics,
-            onSubmit: { activate(at: selection) })
-    }
-
-    private func headerFieldBinding(entry: AppEntry, name: String) -> Binding<String> {
-        let key = PaletteState.argumentKey(entry.id, name)
-        return Binding(get: { vm.commandArguments[key] ?? "" }, set: { vm.commandArguments[key] = $0 })
+        return nil
     }
 
     private func quicklink(for entry: AppEntry) -> Quicklink? {
@@ -213,22 +91,11 @@ struct LauncherScreen: PaletteScreen {
         return app
     }
 
-    private func file(at selection: Int) -> FileSearchResult? {
-        guard case .file(let result) = row(at: selection) else { return nil }
-        return result
-    }
-
     private func isCardSelected(_ selection: Int) -> Bool {
         switch row(at: selection) {
-        case .calc, .meeting, .color: return true
-        case .entry, .file, .fallback, nil: return false
+        case .calc, .color: return true
+        case .entry, .fallback, nil: return false
         }
-    }
-
-    private var leadCard: LauncherList.LeadCard? {
-        if let calc { return .calc(calc) }
-        if let color { return .color(color) }
-        return meeting.map { .meeting($0, now: now) }
     }
 
     /// An error card is selectable but has no action: it must drive neither the pill nor ⌘K.
@@ -243,8 +110,6 @@ struct LauncherScreen: PaletteScreen {
             return result.isActionable ? CalcActionsMenu.content(result: result, core: core) : nil
         case .color(let color):
             return ColorActionsMenu.content(color: color, core: core)
-        case .meeting(let meeting):
-            return MeetingActionsMenu.content(meeting: meeting, core: core)
         case .entry(let app):
             return AppActionsMenu.content(
                 app: app, searchQuery: vm.query, core: core, running: running,
@@ -253,12 +118,7 @@ struct LauncherScreen: PaletteScreen {
                     core.launcherCoordinator.resetRanking(for: app)
                     // Reset can move the item; keep the highlight on the item whose action ran.
                     if let index = rows.firstIndex(of: .entry(app)) { vm.selection = index }
-                },
-                onHideFromSearch: { _ = hideFromSearch(at: selection) })
-        case .file(let result):
-            return FileSearchActionsMenu.content(
-                result: result, core: core, target: vm.pasteTarget,
-                favorites: favoriteActions(for: .file(result), at: selection))
+                })
         case .fallback(let fallback, let app):
             return FallbackActionsMenu.content(
                 fallback: fallback, entry: app, query: vm.query, core: core)
@@ -273,38 +133,19 @@ struct LauncherScreen: PaletteScreen {
         case .calc(let result): core.calculatorCoordinator.copyCalculatorResult(result)
         case .color(let color):
             core.clipboardCoordinator.copyColor(color, as: ColorFormat.primary(for: color))
-        case .meeting(let meeting): core.calendarCoordinator.activateMeeting(id: meeting.id)
         case .entry(let app):
             core.launcherCoordinator.launch(
                 app, searchQuery: vm.query, arguments: core.launcherCoordinator.argumentValues(for: app))
-        case .file(let result): core.fileSearchCoordinator.open(result)
         case .fallback(let fallback, _):
             core.fallbackCoordinator.run(fallback, query: vm.query)
         case nil: break
         }
     }
 
-    /// The card's meeting or a meeting row's; both answer the meeting menu's chords.
-    private func meeting(at selection: Int) -> MeetingEvent? {
-        switch row(at: selection) {
-        case .meeting(let meeting): return meeting
-        case .entry(let app) where app.kind == .meeting:
-            return core.calendarCoordinator.meeting(entryID: app.id)
-        default: return nil
-        }
-    }
-
-    /// ⌘↵ — a meeting copies its link, an answer becomes the query, an entry on disk is revealed.
+    /// ⌘↵ — an answer becomes the query, an entry on disk is revealed.
     func secondary(at selection: Int) -> Bool {
-        if let meeting = meeting(at: selection) {
-            return MeetingActionsMenu.secondary(meeting: meeting, core: core)
-        }
         if case .calc(let result) = row(at: selection) {
             return core.calculatorCoordinator.putAnswerInSearchBar(result)
-        }
-        if let file = file(at: selection) {
-            core.fileSearchCoordinator.showInFinder(file)
-            return true
         }
         guard let app = entry(at: selection), app.canRevealInFinder else { return false }
         core.launcherCoordinator.showInFinder(app)
@@ -320,13 +161,7 @@ struct LauncherScreen: PaletteScreen {
 
     func perform(_ shortcut: PaletteShortcut, at selection: Int) -> Bool {
         if shortcut == .toggleFavorite { return toggleFavorite(at: selection) }
-        if let file = file(at: selection),
-            FileSearchActionsMenu.perform(shortcut, result: file, core: core)
-        {
-            return true
-        }
         switch shortcut {
-        case .hideFromSearch: return hideFromSearch(at: selection)
         case .quit, .forceQuit: return quit(at: selection, force: shortcut == .forceQuit)
         case .restart: return restart(at: selection)
         case .edit: return editItem(at: selection)
@@ -334,9 +169,6 @@ struct LauncherScreen: PaletteScreen {
         case .copyFile: return copyDeepLink(at: selection)
         case .favoriteSlot(let index): return launchFavorite(at: index)
         case .copyCalculation: return copyCalculation(at: selection)
-        case .openInApp, .showDetails:
-            guard let meeting = meeting(at: selection) else { return false }
-            return MeetingActionsMenu.perform(shortcut, meeting: meeting, core: core)
         default: return false
         }
     }
@@ -380,14 +212,6 @@ struct LauncherScreen: PaletteScreen {
     private func editItem(at selection: Int) -> Bool {
         guard let entry = entry(at: selection) else { return false }
         switch entry.kind {
-        case .quicklink:
-            guard let quicklink = quicklink(for: entry) else { return false }
-            core.quicklinkCoordinator.editQuicklink(quicklink)
-        case .snippet:
-            guard let id = StoredSnippet.id(fromEntryID: entry.id),
-                let record = core.snippetsStore.record(id: id)
-            else { return false }
-            core.snippetCoordinator.editSnippet(record)
         case .customCommand:
             guard let command = core.customCommands.command(entryID: entry.id) else { return false }
             core.customCommandCoordinator.editCustomCommand(command)
@@ -402,11 +226,10 @@ struct LauncherScreen: PaletteScreen {
         let removed = favoriteIndex(of: row)
         switch row {
         case .entry(let entry): favorites.toggle(entry)
-        case .file(let file): favorites.toggle(file)
         default: return false
         }
         // A typed query pins no favorites, so nothing moved and the highlight stays.
-        guard pinsFavorites else { return true }
+        guard snapshot.hasEmptyQuery else { return true }
         selectFavorite(at: removed.map { $0 - 1 } ?? 0)
         return true
     }
@@ -423,7 +246,7 @@ struct LauncherScreen: PaletteScreen {
         guard let row = row(at: selection), let index = favoriteIndex(of: row) else { return false }
         let target = index + delta
         guard pinnedFavorites.indices.contains(target) else { return false }
-        favorites.exchange(pinnedFavorites[index].key, with: pinnedFavorites[target].key)
+        favorites.exchange(pinnedFavorites[index].preferenceKey, with: pinnedFavorites[target].preferenceKey)
         follow(row)
         return true
     }
@@ -447,25 +270,6 @@ struct LauncherScreen: PaletteScreen {
         pinnedFavorites.firstIndex { $0.id == row.id }
     }
 
-    /// ⇧⌘H — the row leaves the list for good, so the highlight takes the place it vacated.
-    private func hideFromSearch(at selection: Int) -> Bool {
-        guard let app = entry(at: selection), !CommandCatalog.isQueryDriven(app),
-            let index = rows.firstIndex(of: .entry(app))
-        else { return false }
-        // Each editor's Show in root search toggle is the undo, so neither hide is one-way.
-        if let id = Quicklink.id(fromEntryID: app.id) {
-            core.quicklinkCoordinator.setQuicklinkShowsInRootSearch(false, id: id)
-        } else if let id = CustomCommand.id(fromEntryID: app.id) {
-            core.customCommandCoordinator.setCustomCommandShowsInRootSearch(false, id: id)
-        } else if app.canHideFromSearch {
-            visibility.setItemVisible(false, for: app)
-        } else {
-            return false
-        }
-        select(row: min(index - (leadCard == nil ? 0 : 1), max(reorderedEntryRows().count - 1, 0)))
-        return true
-    }
-
     /// The list reorders under an action; keep the highlight and the scroll on the row that moved.
     private func follow(_ row: Row) {
         guard let index = reorderedEntryRows().firstIndex(of: row) else { return }
@@ -486,13 +290,11 @@ struct LauncherScreen: PaletteScreen {
     private func reorderedEntryRows() -> [Row] {
         let ordered = reorderedResults()
         let pinned = reorderedFavorites(in: ordered)
-        return pinned.map(Row.init) + ordered.entries.dropFirst(ordered.favoriteCount).map(Row.entry)
+        return pinned.map(Row.entry) + ordered.entries.dropFirst(ordered.favoriteCount).map(Row.entry)
     }
 
-    private func reorderedFavorites(in ordered: AppIndex.Results) -> [FavoritesStore.Item] {
-        favorites.orderedItems(
-            entries: Array(ordered.entries.prefix(ordered.favoriteCount)),
-            files: pinsFavorites ? core.fileSearchCoordinator.favoriteFiles : [])
+    private func reorderedFavorites(in ordered: AppIndex.Results) -> [AppEntry] {
+        Array(ordered.entries.prefix(ordered.favoriteCount))
     }
 
     private func select(row index: Int) {
@@ -513,14 +315,10 @@ struct LauncherScreen: PaletteScreen {
     @ViewBuilder
     private func content(selection: Int, scroll: ScrollIntent) -> some View {
         LauncherList(
-            results: results,
+            rows: snapshot.display,
+            firstRowID: rows.first?.id,
             selectedRowID: row(at: selection)?.id,
-            favorites: pinnedFavorites,
-            meetingCount: meetingCount,
-            suggestionCount: suggestionCount,
-            matchCount: matchCount,
             scroll: scroll,
-            card: leadCard,
             cardSelected: isCardSelected(selection),
             onActivateCard: {
                 vm.selection = 0
@@ -545,38 +343,14 @@ struct LauncherScreen: PaletteScreen {
                 openActions()
             },
             onDropped: { core.paletteCoordinator.dragLanded() },
-            files: fileSection,
-            fallbacks: fallbackSection
+            onActivateFallback: { activate(at: fallbackRow(at: $0)) },
+            onFallbackActions: {
+                vm.selection = fallbackRow(at: $0)
+                openActions()
+            }
         )
     }
 
-    private var fileSection: LauncherList.FileSection? {
-        guard !files.isEmpty else { return nil }
-        return LauncherList.FileSection(
-            results: files,
-            onActivate: { activate(at: fileRow(at: $0)) },
-            onActions: {
-                vm.selection = fileRow(at: $0)
-                openActions()
-            })
-    }
-
-    private func fileRow(at index: Int) -> Int { rows.count - fallbacks.count - files.count + index }
-
-    /// Nil when nothing is typed, which is the one state the section has no input for.
-    private var fallbackSection: LauncherList.FallbackSection? {
-        guard !fallbacks.isEmpty else { return nil }
-        return LauncherList.FallbackSection(
-            title: Fallback.sectionTitle(query: vm.query),
-            entries: fallbacks.map(\.entry),
-            onActivate: { activate(at: fallbackRow(at: $0)) },
-            onActions: {
-                vm.selection = fallbackRow(at: $0)
-                openActions()
-            },
-            onConfigure: core.fallbackCoordinator.showSettings)
-    }
-
     /// Fallbacks are the tail of `rows`, so a click maps to its flat index without a search.
-    private func fallbackRow(at index: Int) -> Int { rows.count - fallbacks.count + index }
+    private func fallbackRow(at index: Int) -> Int { rows.count - snapshot.fallbackCount + index }
 }

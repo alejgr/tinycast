@@ -31,7 +31,6 @@ struct AppInstallationTests {
             try await testLocalizedIndex(root, language: CommandLine.arguments[argument + 1])
         } else {
             try await testIndex(root)
-            testFileFavorites(root)
             try await testLanguageOverride(root)
             if ProcessInfo.processInfo.environment["TINYCAST_TEST_APP_LAUNCH"] == "1"
                 || CommandLine.arguments.contains("--launch")
@@ -61,17 +60,11 @@ struct AppInstallationTests {
 
     private static func testIndex(_ root: URL) async throws {
         let id = "com.example.android-studio"
-        let stable = root.appendingPathComponent("Stable/Android Studio.app", isDirectory: true)
-        let old = root.appendingPathComponent("Old/Android Studio.app", isDirectory: true)
-        let backup = root.appendingPathComponent("Backup/Android Studio.app", isDirectory: true)
-        let preview = root.appendingPathComponent("Beta/Android Studio Preview.app", isDirectory: true)
+        let utilityID = "com.example.utility"
+        let studio = root.appendingPathComponent("Android Studio.app", isDirectory: true)
         let utility = root.appendingPathComponent("Utility.app", isDirectory: true)
-        for (url, version) in [(stable, "2026.1"), (old, "2025.2"), (backup, "2026.1"), (preview, "2026.2")] {
-            try makeApp(url, id: id, version: version)
-        }
-        try makeApp(utility, id: "com.example.utility", version: "1.0")
-        let alias = root.appendingPathComponent("Linked.app")
-        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: stable)
+        try makeApp(studio, id: id, version: "2026.1")
+        try makeApp(utility, id: utilityID, version: "1.0")
         let domain = "tinycast.installation-test.\(UUID())"
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -79,8 +72,12 @@ struct AppInstallationTests {
         let visibility = VisibilityStore(defaults: defaults)
         let ranking = LauncherRankingStore(fileURL: root.appendingPathComponent("ranking.json"))
         let settings = AppSettings()
-        settings.searchScopes = [stable.path, root.path]
-        let index = AppIndex(ranking: ranking, aliases: aliases)
+        var requested: [String] = []
+        let knownApps = [id: studio, utilityID: utility]
+        let index = AppIndex(ranking: ranking, aliases: aliases) { bundleID in
+            requested.append(bundleID)
+            return knownApps[bundleID]
+        }
         index.start(settings: settings)
         await index.refresh()
         let hotKeys = HotKeyManager()
@@ -89,129 +86,65 @@ struct AppInstallationTests {
         func results(_ query: String) -> AppIndex.Results {
             index.orderedResults(query: query, visibility: visibility, favorites: favorites, hotKeys: hotKeys)
         }
-        let copies = results("Android Studio").entries.filter { $0.bundleID == id }
-        check("all four installations survive indexing", copies.count == 4)
+        check("installed apps are absent with no registrations", results("Android Studio").entries.isEmpty)
+        check("no bundle lookup is performed without registrations", requested.isEmpty)
+        let sleep = SystemActionCatalog.action(id: .sleep)
         check(
-            "overlapping scopes and symlinks do not duplicate an installation",
-            Set(copies.map(\.id)).count == 4)
-        check(
-            "app-wide settings retain one representative", index.apps.filter { $0.bundleID == id }.count == 1)
-        check(
-            "scope priority retains the existing representative",
-            index.apps.first { $0.bundleID == id }?.url == stable)
-        check("each row retains its own launch URL", Set(copies.map(\.url)) == [stable, old, backup, preview])
-        check(
-            "same-version copies show their distinct folders",
-            copies.first { $0.url == stable }?.subtitle?.contains("Stable") == true)
-        check(
-            "the second same-version copy shows its folder",
-            copies.first { $0.url == backup }?.subtitle?.contains("Backup") == true)
-        check("a distinct version needs no path label", copies.first { $0.url == old }?.subtitle == "2025.2")
-        check(
-            "preview keeps its own name", copies.first { $0.url == preview }?.name == "Android Studio Preview"
-        )
-        check(
-            "single installations keep their existing appearance",
-            index.apps.first { $0.url == utility }?.subtitle == nil)
-        check(
-            "version metadata is searchable",
-            results("Android Studio 2025.2").entries.contains { $0.url == old })
-        check(
-            "searching Preview selects Preview",
-            results("Android Studio Preview").entries.first?.url == preview)
-        check(
-            "settings search does not expose duplicate controls",
-            index.matches("Android Studio").filter { $0.bundleID == id }.count == 1)
-        check(
-            "a version name still finds its app-wide settings",
-            index.matches("Android Studio Preview").first?.url == stable)
-        let empty = results("")
-        check(
-            "an existing favorite retains the representative",
-            empty.entries.first?.url == stable && empty.favoriteCount == 1)
-        check(
-            "favoriting the app does not hide its other copies",
-            empty.entries.filter { $0.bundleID == id }.count == 4)
-        favorites.replace(keys: [])
-        ranking.visit(itemKey: id, query: nil)
-        let unpinned = index.orderedResults(
-            query: "", visibility: visibility, favorites: favorites, hotKeys: hotKeys)
-        check(
-            "Suggestions contain one representative per app",
-            unpinned.entries.prefix(unpinned.suggestionCount).filter { $0.bundleID == id }.map(\.url) == [
-                stable
-            ])
-        aliases.setAlias("ide", for: id)
-        check("aliases remain app-wide", results("ide").entries.filter { $0.bundleID == id }.count == 4)
-        visibility.setItemVisible(false, forKey: id)
-        check(
-            "visibility remains app-wide", results("Android Studio").entries.allSatisfy { $0.bundleID != id })
-        visibility.setItemVisible(true, forKey: id)
-        for url in [old, backup, preview] { try FileManager.default.removeItem(at: url) }
+            "Sleep is searchable even with no registered apps and is the only published system action",
+            results(sleep.englishName).entries.first?.id == sleep.entryID
+                && index.apps.filter { $0.kind == .systemAction }.map(\.id) == [sleep.entryID])
+        index.setRegisteredApps([id, "com.example.uninstalled"])
         await index.refresh()
         check(
-            "removing duplicate installations invalidates search results",
-            results("Android Studio").entries.filter { $0.bundleID == id }.count == 1)
+            "only explicitly registered identifiers are resolved",
+            Set(requested) == [id, "com.example.uninstalled"])
         check(
-            "the last installation no longer needs a version label",
-            index.apps.first { $0.bundleID == id }?.subtitle == nil)
+            "only the resolved app appears, so the unlisted app stays out",
+            index.apps.filter { $0.kind == .application }.map(\.url) == [studio])
+        let favorite = results("")
         check(
-            "the last installation regains single-app actions",
-            index.apps.first { $0.bundleID == id }?.primaryInstallationID == nil)
+            "a registered favorite still resolves",
+            favorite.entries.first?.url == studio && favorite.favoriteCount == 1)
+        var presentationMemo = Memo<LauncherRows.Key, LauncherRows>()
+        var builds = 0
+        func presentation(
+            _ query: String, calculation: CalcResult? = nil, fallbacks: [LauncherRows.FallbackEntry] = []
+        ) -> LauncherRows {
+            let key = LauncherRows.Key(
+                query: query, ordered: results(query), pinned: false, calculation: calculation, fallbacks: fallbacks)
+            return presentationMemo.value(for: key) {
+                builds += 1
+                return LauncherRows(key)
+            }
+        }
+        let visible = presentation("")
+        check(
+            "favorites lead both the visible sections and the selectable rows",
+            visible.favorites.map(\.url) == [studio] && visible.selectable.first?.id == favorite.entries.first?.id)
+        _ = presentation("")
+        check("revisiting the same rows reuses the cached presentation", builds == 1)
+        let fallback = LauncherRows.FallbackEntry(fallback: .quicklink(UUID()), entry: favorite.entries[0])
+        let typed = presentation("Android Studio", calculation: CalcResult(), fallbacks: [fallback])
+        check("a changed query, calculator answer and fallback refresh the presentation", builds == 2)
+        check(
+            "calculator, result and fallback follow their display order",
+            typed.selectable.map(\.id) == ["calc-card", favorite.entries[0].id, "fallback-" + fallback.fallback.id])
+        _ = presentation("")
+        check("responses are cached for the current query", builds == 3)
+        aliases.setAlias("ide", for: id)
+        check("a configured app remains searchable by its alias", results("ide").entries.first?.url == studio)
+        visibility.setItemVisible(false, forKey: id)
+        check("visibility still hides a registered app", results("Android Studio").entries.isEmpty)
+        let hidden = presentation("")
+        check(
+            "visibility invalidates the cached rows",
+            builds == 4 && !hidden.selectable.contains(.entry(favorite.entries[0])))
+        visibility.setItemVisible(true, forKey: id)
+        index.setRegisteredApps([utilityID])
+        check("removing a registration immediately removes its search results", results("Android Studio").entries.isEmpty)
+        await index.refresh()
+        check("a newly registered app appears", results("Utility").entries.first?.url == utility)
         await ranking.flush()
-    }
-
-    private static func testFileFavorites(_ root: URL) {
-        let domain = "tinycast.file-favorites-test.\(UUID())"
-        let defaults = UserDefaults(suiteName: domain)!
-        defer { defaults.removePersistentDomain(forName: domain) }
-        let store = FavoritesStore(defaults: defaults)
-        let app = AppEntry(
-            id: root.appending(path: "Fixture.app").path, name: "Fixture",
-            url: root.appending(path: "Fixture.app"), bundleID: "com.example.fixture", kind: .application)
-        let folder = FileSearchResult(
-            url: root.appending(path: "Projects"), isDirectory: true, homeDirectory: root)
-        let file = FileSearchResult(
-            url: root.appending(path: "Résumé #1? 100%.txt"), isDirectory: false, homeDirectory: root)
-        store.toggle(folder)
-        store.toggle(app)
-        store.toggle(file)
-        check("files and folders become favorites", store.isFavorite(folder) && store.isFavorite(file))
-        check("app favorites retain bundle identity", store.keys[1] == app.bundleID)
-        check(
-            "mixed favorites retain insertion order",
-            store.orderedItems(entries: [app], files: [file, folder]).map(\.key)
-                == [folder.favoriteKey, app.preferenceKey, file.favoriteKey])
-        check(
-            "file rows cannot collide with an application's path identity",
-            FavoritesStore.Item.file(folder).id != folder.id)
-        check(
-            "relaunch restores file paths and directory hints without requiring the index",
-            FavoritesStore(defaults: defaults).files(homeDirectory: root).map(\.favoriteKey)
-                == [folder.favoriteKey, file.favoriteKey])
-        store.replace(keys: [folder.favoriteKey, "unavailable-app", app.preferenceKey, file.favoriteKey])
-        store.exchange(folder.favoriteKey, with: app.preferenceKey)
-        check(
-            "reordering mixed favorites preserves hidden slots",
-            store.keys == [app.preferenceKey, "unavailable-app", folder.favoriteKey, file.favoriteKey])
-        check(
-            "hidden apps and disabled file search leave no visible favorite rows",
-            store.orderedItems(entries: [], files: []).isEmpty && store.keys.count == 4)
-        let restored = FavoritesStore(defaults: defaults)
-        restored.replace(keys: store.keys)
-        check(
-            "the existing backup key list restores the mixed order",
-            restored.orderedItems(entries: [app], files: restored.files(homeDirectory: root)).map(\.key)
-                == [app.preferenceKey, folder.favoriteKey, file.favoriteKey])
-        check(
-            "app-only ordering excludes file favorites",
-            restored.ordered([app]).favorites == [app] && restored.ordered([app]).rest.isEmpty)
-        restored.toggle(folder)
-        check(
-            "removing a folder leaves other favorites intact",
-            !restored.isFavorite(folder) && restored.isFavorite(file) && restored.isFavorite(app))
-        restored.remove(keys: [file.favoriteKey])
-        check("file favorites support removal by key", !restored.isFavorite(file))
     }
 
     private static func testLanguageOverride(_ root: URL) async throws {
@@ -276,8 +209,8 @@ struct AppInstallationTests {
         let visibility = VisibilityStore(defaults: defaults)
         let ranking = LauncherRankingStore(fileURL: root.appendingPathComponent("ranking.json"))
         let settings = AppSettings()
-        settings.searchScopes = [app.path]
-        let index = AppIndex(ranking: ranking, aliases: aliases)
+        let index = AppIndex(ranking: ranking, aliases: aliases) { $0 == id ? app : nil }
+        index.setRegisteredApps([id])
         index.start(settings: settings)
         await index.refresh()
         check("app names follow macOS languages", index.apps.first?.name == "SystemLanguageFixture")
@@ -530,7 +463,6 @@ struct AppInstallationTests {
 
 // Empty feature catalogs keep this harness focused on the shipped launcher.
 enum SettingsTab: Sendable { case ai }
-enum ExtensionRefreshState: Hashable, Sendable { case idle }
 enum EntryIcon: Hashable, Sendable { case file(stamp: Int), symbol(String) }
 enum IconCache {
     static func observeStyle() {}
@@ -538,23 +470,27 @@ enum IconCache {
 }
 enum CommandID: String, Sendable {
     case fixture
+    case runShellCommand
     var sfSymbol: String { "" }
     var hotKeyAction: HotKeyAction? { nil }
     var isQueryDriven: Bool { false }
     var suggestionPriority: Int? { nil }
-    var boostedTerms: Set<String> { [] }
     var owner: SettingsTab? { nil }
 }
 enum CommandCatalog {
     static let all: [AppEntry] = []
     static func command(for entry: AppEntry) -> CommandID? { nil }
+    static func isQueryDriven(_ entry: AppEntry) -> Bool { false }
+}
+struct CalcResult: Equatable {}
+struct ColorValue: Equatable {
+    static func parse(_ text: String) -> Self? { nil }
 }
 enum HotKeyAction: Hashable, Sendable {
-    case togglePalette, dictation, command(CommandID)
-    case app(bundleID: String), settingsPane(bundleID: String), quickAction(id: UUID)
+    case togglePalette, command(CommandID)
+    case app(bundleID: String), settingsPane(bundleID: String)
     case customCommand(id: UUID), systemAction(id: SystemAction.ID), windowCommand(id: WindowCommand.ID)
     case customWindowSize(id: UUID), windowLayout(id: UUID), windowRoom(id: UUID), quicklink(id: UUID)
-    case appleShortcut(id: UUID), snippet(id: UUID), extensionCommand(entryID: String)
     init?(entryID: String) { nil }
 }
 struct OtherEntry<Tag: Sendable>: Sendable {
@@ -566,35 +502,20 @@ struct OtherEntry<Tag: Sendable>: Sendable {
     var showsInRootSearch = true
     var link = ""
     static var sfSymbol: String { "" }
+    static var entryIDPrefix: String { "quicklink:" }
     static func id(fromEntryID id: String) -> UUID? { nil }
     static func precedes(_ lhs: Self, _ rhs: Self) -> Bool { lhs.name < rhs.name }
 }
 enum LayoutTag: Sendable {}
 enum RoomTag: Sendable {}
 enum SizeTag: Sendable {}
-enum QuickActionTag: Sendable {}
 enum CommandTag: Sendable {}
 enum QuicklinkTag: Sendable {}
-enum ShortcutTag: Sendable {}
 typealias WindowLayout = OtherEntry<LayoutTag>
 typealias Room = OtherEntry<RoomTag>
 typealias CustomWindowSize = OtherEntry<SizeTag>
-typealias CustomQuickAction = OtherEntry<QuickActionTag>
 typealias CustomCommand = OtherEntry<CommandTag>
 typealias Quicklink = OtherEntry<QuicklinkTag>
-typealias AppleShortcut = OtherEntry<ShortcutTag>
-struct SystemAction: Sendable {
-    enum ID: String, Sendable { case fixture }
-    var id = ID.fixture
-    var entryID = ""
-    var name = ""
-    var englishName = ""
-    var sfSymbol = ""
-}
-enum SystemActionCatalog {
-    static let all: [SystemAction] = []
-    static func action(forEntryID id: String) -> SystemAction? { nil }
-}
 struct WindowCommand: Sendable {
     enum ID: String, Sendable { case fixture }
     var id = ID.fixture
@@ -611,21 +532,8 @@ enum QuicklinkDestination {
     static func detect(_ link: String) -> Self? { nil }
     var defaultSymbol: String { "" }
 }
-struct StoredSnippet {
-    struct Snippet { var isEnabled = true; var name = ""; var keyword: String? }
-    var snippet = Snippet()
-    var entryID = ""
-    var fileURL = URL(fileURLWithPath: "/")
-    static let sfSymbol = ""
-    static func id(fromEntryID id: String) -> UUID? { nil }
-}
-enum SettingsPaneScanner {
-    struct Cache: Sendable {}
-    static func scan(languages: [String], cache: Cache?) -> ([AppEntry], Cache?) { ([], nil) }
-}
 @Observable
 final class AppSettings {
-    var searchScopes: [String] = []
     var launcherShowsSuggestions = true
     var rootSearchSensitivity = SearchSensitivity.default
 }

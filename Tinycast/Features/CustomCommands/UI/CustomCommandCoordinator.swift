@@ -10,7 +10,6 @@ final class CustomCommandCoordinator {
     private let settings: AppSettings
     private let appIndex: AppIndex
     private let paletteCoordinator: PaletteCoordinator
-    private let settingsCoordinator: SettingsCoordinator
     private let hotKeys: HotKeyManager
     private let favorites: FavoritesStore
     private let visibility: VisibilityStore
@@ -22,8 +21,7 @@ final class CustomCommandCoordinator {
     @ObservationIgnored private lazy var outputPresenter = CommandOutputPresenter(
         activation: activationPolicy,
         rerun: { [unowned self] in self.rerunOutput(id: $0) },
-        stop: { [unowned self] in self.stopOutputRun(id: $0) },
-        openSettings: { [unowned self] in self.settingsCoordinator.showSettings(tab: .commands) })
+        stop: { [unowned self] in self.stopOutputRun(id: $0) })
     private let activationPolicy: ActivationPolicy
     /// Superseding never touches it — only the button ends a command.
     private var liveRun: (id: UUID, stop: @Sendable () -> Void)?
@@ -35,7 +33,6 @@ final class CustomCommandCoordinator {
         settings: AppSettings,
         appIndex: AppIndex,
         paletteCoordinator: PaletteCoordinator,
-        settingsCoordinator: SettingsCoordinator,
         hotKeys: HotKeyManager,
         favorites: FavoritesStore,
         visibility: VisibilityStore,
@@ -48,7 +45,6 @@ final class CustomCommandCoordinator {
         self.settings = settings
         self.appIndex = appIndex
         self.paletteCoordinator = paletteCoordinator
-        self.settingsCoordinator = settingsCoordinator
         self.hotKeys = hotKeys
         self.favorites = favorites
         self.visibility = visibility
@@ -368,14 +364,10 @@ final class CustomCommandCoordinator {
             }
             return
         }
-        let hint = shellEnvironmentHint(command: command, result: result)
-        guard
-            await core.reportFailure(
-                title: String(localized: "“\(command.name)” Failed"),
-                message: failureMessage(command: command, result: result),
-                symbol: command.symbol, recovery: hint == nil ? nil : String(localized: "Open Settings…"))
-        else { return }
-        settingsCoordinator.showSettings(tab: .commands)
+        await core.showNotice(
+            title: String(localized: "“\(command.name)” Failed"),
+            message: failureMessage(command: command, result: result),
+            symbol: command.symbol, tone: .danger)
     }
 
     private func summary(of result: ShellCommandResult) -> String {

@@ -3,7 +3,7 @@
 Commands that move you somewhere rather than changing something, behind one switch:
 **Switch Windows** raises any open window of any running app, **Switch Windows Backwards** walks the
 same list the other way, and **Search Menu Bar Items** presses any item in the front app's menu bar. The second has its own page —
-[menu-search.md](menu-search.md) — because its internals are a menu walk; this page owns the
+menu-search.md — because its internals are a menu walk; this page owns the
 switcher and the pane the two share.
 
 Ships **off**. Settings › Navigation is the switch, and while it is off none of them is in the
@@ -151,7 +151,7 @@ window's app quit between the sweep and the ↵.
   the clipboard's: a menu read only ever happens because the user asked for one.
 - **`menuSearchShowsAppleMenu`** (off) lists the Apple menu's own items. Off by default because that
   menu is identical under every app, so it would pad every snapshot with the same ~50 rows;
-  [menu-search.md](menu-search.md) owns how it is applied.
+  menu-search.md owns how it is applied.
 - **Both ride in the pane's own `Search Menu Bar Items` section, beside the command row itself.**
   `FeatureCommandsSection` takes `excluding: [.searchMenuItems]` and the section draws that one
   command through `FeatureCommandRow`, so a command added to `ownedCommands` later still appears
@@ -160,8 +160,7 @@ window's app quit between the sweep and the ↵.
   `DisabledApplicationsList` is the shared half — the rows and the picker — that Settings ›
   Clipboard still wraps in a `DisabledApplicationsSection` of its own.
 - Both settings ride in backups. Neither grants a permission class of its own — Accessibility is
-  already required for paste — which is the call `windowManagementEnabled` made, and the opposite of
-  `snippetsEnabled`.
+  already required for paste — which also applies to `windowManagementEnabled`.
 - **There is deliberately no "Show in launcher" switch.** The per-command checkboxes in
   `FeatureCommandsSection` already are one, and a second would be a switch over rows the pane lists.
 

@@ -509,7 +509,7 @@ one that does not resolve silences the whole list. Two to six places qualify.
 
 The dated, span and list forms live in `CalcZoneSchedule`, an extension of `CalcTimeZone`. Each is
 gated before it allocates — a comma, or a colon or am/pm after a digit — so a query with none of those
-costs nothing on its way past; `CalcPerformanceTests` shows no change for units, currency or arithmetic.
+leaves unit, currency and arithmetic evaluation on their regular paths.
 
 `date in tokyo` and `tokyo date` answer today's date there. `local time in tokyo`, `tokyo local time`,
 `time now in tokyo` and `time in tokyo now` drop their filler word and ask `time in tokyo`; the filler is
@@ -845,7 +845,7 @@ The fetch runs on a private **cacheless** `URLSession` (`.ephemeral`, `urlCache 
 
 Both feeds are served by the website's Worker at `tinycast.dev/api/v1/currencies`, which reshapes the
 CC0 [exchange-api](https://github.com/fawazahmed0/exchange-api) daily snapshot and edge-caches it
-(see `website/worker/currencies.ts`).
+(served by the upstream website).
 
 Rates come from `CurrencyRateStore` (`Calculator/Service/`, owned by `AppCore`), which issues two
 requests concurrently: the fiat table, keyed `<base><code>` with the base's own row omitted, and the

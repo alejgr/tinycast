@@ -6,10 +6,9 @@
 - `HotKeyBinding` — what an action is bound to: `.combo(KeyShortcut)`,
   `.doubleTap(DoubleTapModifier)`, sided `.modifier` / `.doubleModifier`, `.globe`, or `.doubleGlobe`.
 - `HotKeyCenter` — the Carbon `RegisterEventHotKey` layer, pausable.
-- Dictation alone also observes Carbon's key-release event for hold-to-talk.
 - `DoubleTapModifier` / `DoubleTapDetector` — the double-tap recognizer.
 - `ModifierKey` / `ModifierKeyDetector` — reported sides, lone presses, taps and holds.
-- `ModifierTapMonitor` — the shared modifier-only tap, including Dictation's hold/release callbacks.
+- `ModifierTapMonitor` — the shared modifier-only event tap.
 
 `HotKeyManager` owns them all: persistence, conflict lookup, and dispatch. Every action reads and
 writes one `HotKeyBinding`, so all cases share persistence, conflict detection, the recorder and
@@ -74,17 +73,6 @@ to re-register from
 and to prune bindings whose record was deleted while Tinycast wasn't running. That prune is why
 `QuicklinkStore` loads at launch even when the feature is off
 (see [quicklinks.md](quicklinks.md#hotkeys)).
-Apple Shortcuts keep the same kind of index in `boundAppleShortcutIDs`, pruned not at launch but after
-the first successful read of the library, since a failed read looks exactly like deletion
-(see [apple-shortcuts.md](apple-shortcuts.md#sweeping-deleted-shortcuts)).
-
-Snippets index `StoredSnippet.ID`, the file's path, in `boundSnippetIDs`. The store runs only while
-the feature is on, so they are swept not at launch but on every snapshot, by
-`removeSnippetBindings`; a file that fails to parse still counts, since it is mid-edit rather than
-gone. A rename outside Tinycast or a new Snippets Folder therefore drops the shortcut, and none
-travels in a backup, where an imported snippet lands at a new path
-(see [snippets.md](snippets.md#shortcuts)).
-
 `HotKeyBinding` takes the synthesised `Codable`, so a `.combo` writes
 `{"combo":{"_0":{"carbonKeyCode":N,"carbonModifiers":N}}}` and a `.doubleTap` writes
 `{"doubleTap":{"_0":"command"}}`. `KeyShortcut` keeps a hand-written `init(from:)` — not a format seam,
@@ -103,11 +91,8 @@ own pane when `SettingsTab.ownedCommands` names it. `hotkey.togglePalette` is th
 no command row. `HotKeyManager` names them all through `CommandID`, so a conflict callout spells an
 action exactly as its command row does.
 
-Like a window command, the chord registers regardless of the launcher row. Search Files and Notes both
-re-check their feature switches before opening; see [file-search.md](file-search.md#invocation) and
-[notes.md](notes.md#ownership-and-enablement). A hidden launcher row does not disable its shortcut, but
-disabling the feature does. `SettingsBackup.HotkeyBackup` carries them as one `commands` map keyed by
-`CommandID` raw value.
+A hidden launcher row keeps its shortcut. Disabling a feature can still prevent the command from
+running.
 
 System actions and window commands are the fixed-catalog case: they persist under
 `hotkey.systemAction.<raw-id>` and `hotkey.windowCommand.<raw-id>`
@@ -139,11 +124,10 @@ It shares the double-tap's listen-only monitor, permission warning, lifecycle an
 recording. macOS may perform its own Globe action too; set “Press fn/Globe key to” to “Do Nothing” in
 Keyboard settings if it conflicts. Globe+key chords use Carbon registration, like other combos.
 
-Dictation's hold-to-talk mode reserves its single physical modifier across both tap gestures. It
-starts after 250 ms held alone, so ordinary modifier+key chords do not briefly start recording. Another
-key, modifier or mouse click cancels a pending or active hold; Return and Escape belong to the dictation
-panel while listening. Release finishes the recording. Pausing, rebinding, disabling Dictation,
-session changes and tap teardown cancel any hold. Double-tap bindings require toggle mode.
+## The microphone key
+
+`MicrophoneKeyManager` maps the physical microphone key to F20 when a shortcut uses it or the
+recorder is open. It restores the keyboard mapping when the key is released from use.
 
 ## Double-tap modifiers
 
@@ -353,8 +337,8 @@ Carbon hotkeys still fire inside Secure Input, and both remedies are built on th
   (`KeyShortcut.secureInputEquivalent(of:)`), rebuilt with the bindings and dropped when Secure Input
   ends. The Carbon event's device flags select Right Control without querying mutable keyboard state.
   Left Control never triggers Hyper. An existing Tinycast Control binding shares the registration and
-  still runs from Left Control; Dictation receives the release for whichever action began the press.
-  Rebuilding or pausing registrations cancels an outstanding hold. Carbon reserves these Control
+  still runs from Left Control. Rebuilding or pausing registrations clears the action selected for the
+  current press. Carbon reserves these Control
   combinations during Secure Input even when Left Control has no Tinycast binding.
 
 The tap still sees a modifier's `flagsChanged` inside Secure Input, but never the key pressed between
@@ -404,32 +388,3 @@ that prompts for it. Nothing polls while a key is live:
 The one-second watchdog runs only while waiting — for a grant, a refused remap or a blocker — and
 retries `apply()`. The HID remap outlives the process, so `applicationWillTerminate` takes it off every
 keyboard before exiting.
-
-## The Dictation key
-
-Apple's 🎤 key (Consumer `0xC000000CF`) can't be recorded. While a recorder is open or a binding uses
-F20, `DictationKeyManager` remaps it to **F20**, a bare F-key Carbon fires on press and release, even
-in Secure Input, with no tap or permission. Otherwise, and in other users' sessions, macOS Dictation
-keeps it. F20 keycaps draw as `mic`.
-
-Like Hyper's, its remap and recovery journal are guarded by a `RemapInstanceLock`, on
-`com.tinycast.dictation-key.lock`, held while the remap is wanted. A second copy that finds the lock
-held leaves both alone: the remap is system-wide, so its F20 already arrives.
-It subscribes to the shared one-second watchdog while waiting for ownership, then takes over when
-the owner quits or stops using the key. Taking ownership, removing the binding, leaving the session
-or terminating stops the retry.
-
-## Recorder
-
-The settings recorder (`Features/HotKeys/UI/ShortcutRecorder.swift`) is deliberately **not** a focusable
-control: the active recorder is `HotKeyManager.recordingAction` state, and keys are captured by local
-NSEvent monitors while both engines are paused. It records combos and single or double modifier taps,
-including their reported side, by feeding its `.flagsChanged` / `.keyDown` monitors into the same pure detectors
-as the global monitor, so recording needs no event tap and no permission. Its `.keyUp` monitor only
-tracks the Hyper key's F18 release; see [Secure Input](#secure-input).
-
-Setting `recordingAction` is what starts and stops the capture, so there is exactly **one**
-`ShortcutCaptureSession` (`HotKeys/Service/`) for the app rather than one per row — which is what lets the
-callout above the field render the live state from outside the row that opened it. The field itself
-only ever shows the binding; the prompt, the live preview and the conflict message all live in the
-callout. See [ui.md](../ui.md#the-shortcut-recorder-callout).

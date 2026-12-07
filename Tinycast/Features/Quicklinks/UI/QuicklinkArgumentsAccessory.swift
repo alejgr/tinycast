@@ -15,7 +15,7 @@ enum QuicklinkArgumentsAccessory {
     ) -> PaletteHeaderAccessory? {
         guard let quicklink else { return nil }
         let metrics = core.settings.interfaceSize.metrics
-        let arguments = SnippetTemplateEngine.declaredArguments(in: quicklink.link).map {
+        let arguments = QuicklinkTemplate.declaredArguments(in: quicklink.link).map {
             InlineArgument(
                 id: $0.name, title: $0.name, options: $0.options, isOptional: $0.isOptional)
         }
@@ -50,7 +50,7 @@ enum QuicklinkArgumentsAccessory {
 
     static func values(for quicklink: Quicklink, vm: PaletteState) -> [String: String] {
         var values: [String: String] = [:]
-        for argument in SnippetTemplateEngine.declaredArguments(in: quicklink.link) {
+        for argument in QuicklinkTemplate.declaredArguments(in: quicklink.link) {
             let typed =
                 vm.commandArguments[
                     PaletteState.argumentKey(quicklink.entryID, argument.name)] ?? ""

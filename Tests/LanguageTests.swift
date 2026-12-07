@@ -103,48 +103,14 @@ struct LanguageTests {
             "zh-Hans": ("1 个窗口", "2 个窗口")
         ]
         let contextualLabels: [(key: String, source: String, overrides: [String: String])] = [
-            ("applications-empty", "Nothing here yet.", ["fr": "Aucune application à afficher."]),
-            ("system-settings-empty", "Nothing here yet.", ["fr": "Aucun réglage système à afficher."]),
-            ("system-actions-empty", "Nothing here yet.", ["fr": "Aucune action système à afficher."]),
-            ("commands-empty", "Nothing here yet.", ["fr": "Aucune commande à afficher."]),
-            ("apple-shortcuts-empty", "Nothing here yet.", ["fr": "Aucun raccourci à afficher."]),
-            ("snippets-use-default-folder", "Use Default", ["fr": "Utiliser le dossier par défaut"]),
-            ("notes-use-default-folder", "Use Default", ["fr": "Utiliser le dossier par défaut"]),
-            ("dictation-model-installed", "Installed", ["fr": "Installé"]),
-            ("dictation-language-auto", "Auto", ["fr": "Détection automatique"]),
-            ("ai-installed-tools", "Installed", ["fr": "Outils installés"]),
-            ("extensions-installed-section", "Installed", ["fr": "Extensions installées"]),
-            ("extensions-install-section", "Install", ["fr": "Installation"]),
-            ("unit-category-time", "Time", ["fr": "Durée"]),
+            (
+                "unit-category-time", "Time",
+                [
+                    "de": "Uhrzeit", "en": "Time", "es": "Hora", "fr": "Durée", "ja": "時刻",
+                    "ko": "시간", "pt": "Hora", "ru": "Время", "zh-Hans": "时间"
+                ]
+            ),
             ("window-position-center", "Center", ["fr": "Centre"]),
-            ("onboarding-open-launcher", "App Launcher", ["fr": "Ouvrir le lanceur"]),
-            ("ai-pinned-conversations", "Pinned", ["fr": "Épinglées"]),
-            ("ai-system-prompt-on", "On", ["fr": "Activées"]),
-            ("ai-system-prompt-off", "Off", ["fr": "Désactivées"]),
-            ("ai-web-search-on", "On", ["fr": "Activée"]),
-            ("ai-web-search-off", "Off", ["fr": "Désactivée"]),
-            ("reasoning-effort-low", "Low", ["es": "Bajo", "pt": "Baixo"]),
-            ("reasoning-effort-medium", "Medium", ["es": "Medio", "fr": "Moyen", "pt": "Médio"]),
-            ("reasoning-effort-high", "High", ["es": "Alto", "fr": "Élevé", "pt": "Alto"]),
-            (
-                "emoji-skin-tone-light", "Light",
-                [
-                    "fr": "Claire", "ja": "明るい", "ko": "밝은 피부색", "ru": "Светлый"
-                ]
-            ),
-            (
-                "emoji-skin-tone-medium", "Medium",
-                [
-                    "es": "Medio", "ja": "中間", "ko": "중간 피부색", "pt": "Médio", "ru": "Средний",
-                    "zh-Hans": "中等"
-                ]
-            ),
-            (
-                "emoji-skin-tone-dark", "Dark",
-                [
-                    "fr": "Foncée", "ja": "濃い", "ko": "어두운 피부색", "ru": "Тёмный"
-                ]
-            )
         ]
         for language in AppLanguage.allCases {
             let code = language.rawValue
@@ -163,23 +129,14 @@ struct LanguageTests {
             check(
                 "\(code) plural is selected at runtime",
                 String(localized: "\(two) windows", bundle: bundle, locale: locale) == expected.1)
-            let size = "5 MB"
-            let reordered = String(
-                localized: "Reclaims \(size) from \(two) items.", bundle: bundle, locale: locale)
-            check(
-                "\(code) mixed string and count arguments survive translation",
-                reordered.contains(size) && reordered.contains("2") && !reordered.contains("%@"))
             let privacy = bundle.localizedString(
-                forKey: "NSCameraUsageDescription", value: nil, table: "InfoPlist")
-            check("\(code) camera privacy prompt loads", privacy.contains("Tinycast"))
+                forKey: "NSAppleEventsUsageDescription", value: nil, table: "InfoPlist")
+            check("\(code) Apple Events privacy prompt loads", privacy.contains("Tinycast"))
 
             if code == "en" || code == "fr" {
                 for (key, french) in [
-                    "Pop to Root Search": "Revenir à la recherche principale",
-                    "Pop to root": "Revenir à la recherche principale",
                     "Close window and pop to root": "Fermer la fenêtre et revenir à la recherche principale",
                     "Hidden from root search": "Masqué de la recherche principale",
-                    "Hide from Root Search": "Masquer de la recherche principale",
                     "Show in root search": "Afficher dans la recherche principale"
                 ] {
                     check(
@@ -200,21 +157,13 @@ struct LanguageTests {
             if code == "fr" {
                 for (key, expected) in [
                     "Medium": "Moyenne", "High": "Élevée", "Light": "Clair", "Dark": "Sombre",
-                    "Time": "Heure", "Center": "Centrer", "Pinned": "Épinglés",
-                    "On": "Activé", "Off": "Désactivé", "Untitled": "Sans titre"
+                    "Center": "Centrer", "Pinned": "Épinglés"
                 ] {
                     check(
                         "French label \(key) resolves in its context",
                         bundle.localizedString(forKey: key, value: nil, table: nil) == expected)
                 }
-                let fill = "50 %"
-                for count in [0, 1, 2] {
-                    let announcement = String(
-                        localized: "Context \(fill), \(count) of \(count) messages sent",
-                        bundle: bundle, locale: locale)
-                    let suffix = count > 1 ? "messages envoyés" : "message envoyé"
-                    check("French context announcement agrees for \(count)", announcement.hasSuffix(suffix))
-                }
+
             }
 
             if code == "en" || code == "ru" {

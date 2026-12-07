@@ -82,6 +82,18 @@ final class ClipboardManager {
         timer = nil
     }
 
+    func textHistoryForQuicklinks() -> [String] {
+        var history = store.items
+            .filter { $0.kind == .text }
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(20)
+            .compactMap(\.text)
+        if let current = NSPasteboard.general.string(forType: .string), current != history.first {
+            history.insert(current, at: 0)
+        }
+        return history
+    }
+
     // Drain first: the real copy must reach history before we overwrite the pasteboard.
     func prepareForTinycastPasteboardMutation() {
         guard isCapturing else { return }

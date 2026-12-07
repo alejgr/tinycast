@@ -17,11 +17,11 @@ struct CompactBarTests {
     static func main() throws {
         let defaults = CommandID.defaultCompactBarCommands
         check(
-            defaults == [.clipboardHistory, .searchEmoji, .searchFiles, .searchQuicklinks],
+            defaults == [.clipboardHistory, .searchQuicklinks],
             "the always-on commands lead the default")
-        check(CommandID.compactBarOptions.count == 8, "eight supported destinations")
+        check(CommandID.compactBarOptions.count == 2, "two supported destinations")
         for count in 0...CommandID.compactBarLimit {
-            let commands = Array(defaults.prefix(count))
+            let commands = Array(CommandID.compactBarOptions.prefix(count))
             var selection = CompactBarSelection()
             selection.move(by: -1, commands: commands)
             check(selection.command == nil, "Left stops at Search with \(count) slots")
@@ -35,24 +35,24 @@ struct CompactBarTests {
             check(selection.command == nil, "Left returns to Search")
         }
 
-        var selection = CompactBarSelection(command: .searchFiles)
-        selection.reconcile(commands: [.searchFiles, .clipboardHistory])
-        check(selection.command == .searchFiles, "reordering preserves the selected command")
+        var selection = CompactBarSelection(command: .searchQuicklinks)
+        selection.reconcile(commands: [.searchQuicklinks, .clipboardHistory])
+        check(selection.command == .searchQuicklinks, "reordering preserves the selected command")
         selection.reconcile(commands: [.clipboardHistory])
         check(selection.command == nil, "removing or disabling the selected command returns to Search")
-        selection.command = .showNotes
+        selection.command = .quit
         selection.move(by: 1, commands: defaults)
         check(selection.command == defaults.first, "an obsolete selection starts from Search")
 
         check(CommandID.compactBarCommands(from: []) == [], "empty means no shortcuts")
-        let chosen: [CommandID] = [.quickAI, .searchEmoji, .mySchedule, .showNotes]
+        let chosen: [CommandID] = [.searchQuicklinks, .clipboardHistory]
         check(
             CommandID.compactBarCommands(from: chosen.map(\.rawValue)) == chosen,
             "all additional destinations retain their order")
         for invalid in [
             ["unknown"], [CommandID.quit.rawValue],
-            [CommandID.searchFiles.rawValue, CommandID.searchFiles.rawValue],
-            Array(CommandID.compactBarOptions.prefix(5)).map(\.rawValue)
+            [CommandID.searchQuicklinks.rawValue, CommandID.searchQuicklinks.rawValue],
+            Array(repeating: CommandID.searchQuicklinks, count: CommandID.compactBarLimit + 1).map(\.rawValue)
         ] {
             check(
                 CommandID.compactBarCommands(from: invalid) == nil,
@@ -89,8 +89,8 @@ struct CompactBarTests {
             "settings JSON round trip retains identifiers")
         for invalid: SettingsFileJSON in [
             .array([.string("unknown")]), .array([.string(CommandID.quit.rawValue)]),
-            .array([.string(CommandID.quickAI.rawValue), .string(CommandID.quickAI.rawValue)]),
-            Array(CommandID.compactBarOptions.prefix(5)).settingsJSON, .bool(false)
+            .array([.string(CommandID.searchQuicklinks.rawValue), .string(CommandID.searchQuicklinks.rawValue)]),
+            Array(repeating: CommandID.searchQuicklinks, count: CommandID.compactBarLimit + 1).settingsJSON, .bool(false)
         ] {
             check(
                 !binding.write(invalid).isEmpty && state.value == chosen,

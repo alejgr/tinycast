@@ -42,7 +42,6 @@ final class CommandOutputPresenter {
     @ObservationIgnored private let activation: ActivationPolicy
     @ObservationIgnored private let rerun: (UUID) -> Void
     @ObservationIgnored private let stop: (UUID) -> Void
-    @ObservationIgnored private let openSettings: () -> Void
     @ObservationIgnored private lazy var window = AppWindowController(
         title: String(localized: "Command Output"), contentSize: CommandOutputView.initialSize,
         resizable: true, autosaveName: "CommandOutputWindow", activation: activation,
@@ -50,12 +49,11 @@ final class CommandOutputPresenter {
 
     init(
         activation: ActivationPolicy, rerun: @escaping (UUID) -> Void,
-        stop: @escaping (UUID) -> Void, openSettings: @escaping () -> Void
+        stop: @escaping (UUID) -> Void
     ) {
         self.activation = activation
         self.rerun = rerun
         self.stop = stop
-        self.openSettings = openSettings
     }
 
     /// Opens the window on an empty, running command and returns the id the run reports against.
@@ -98,10 +96,6 @@ final class CommandOutputPresenter {
     func stopRunning() {
         guard let run, run.isRunning else { return }
         stop(run.id)
-    }
-
-    func showCommandSettings() {
-        openSettings()
     }
 
     /// Re-raise an open output window; false when none is up, so a reopen falls through.

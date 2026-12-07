@@ -4,14 +4,8 @@
 
 Report privately through GitHub: **Security** tab → **Report a vulnerability**.
 
-Include your macOS version, the Tinycast version and channel, reproduction steps, and the impact.
-Please don't disclose publicly until it's fixed.
-
-We'll respond as quickly as we can and keep you posted.
-
-## Supported Versions
-
-Current stable and beta only. Update (`brew upgrade --cask tinycast`) before reporting.
+Include your macOS version, the commit hash or build version, the steps to reproduce the issue and
+its impact. Please keep reports private while the issue is being investigated.
 
 ## Scope
 
@@ -22,6 +16,6 @@ Of particular interest:
 - **Network** — Tinycast is offline by default and every networked feature is consent-gated. A path
   that reaches the network without consent, or survives consent being withdrawn, is high severity.
 - **Hotkeys** — the in-house hotkey stack and the Input Monitoring grant.
-- **Signing and distribution** — the DMG and Homebrew cask chain.
+- **Local signing** — the app bundle, its entitlements and the embedded clipboard helper.
 
 Out of scope: anything needing existing code execution or admin rights on the machine.

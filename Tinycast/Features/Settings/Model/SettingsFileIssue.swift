@@ -4,6 +4,7 @@ import Foundation
 enum SettingsFileIssue: Error, Equatable, Sendable {
     /// `JSONSerialization`'s own account, which names the line and column.
     case invalidJSON(String)
+    case invalidTOML(Int)
     /// The path whose value had to be an object; nil is the file itself.
     case notAnObject(String?)
     case unknownSetting(String)
@@ -15,6 +16,7 @@ enum SettingsFileIssue: Error, Equatable, Sendable {
     var message: String {
         switch self {
         case .invalidJSON(let detail): String(localized: "not valid JSON — \(detail)")
+        case .invalidTOML(let line): String(localized: "invalid TOML on line \(line)")
         case .notAnObject(nil): String(localized: "the file must hold one JSON object")
         case .notAnObject(let path?): String(localized: "“\(path)” must be an object")
         case .unknownSetting(let path): String(localized: "unknown setting “\(path)”")
@@ -25,9 +27,10 @@ enum SettingsFileIssue: Error, Equatable, Sendable {
         }
     }
 
-    static func summary(_ issues: [SettingsFileIssue]) -> String? {
+    static func summary(_ issues: [SettingsFileIssue], fileName: String = "settings.json") -> String? {
         guard let first = issues.first else { return nil }
-        guard issues.count > 1 else { return "settings.json: \(first.message)" }
-        return String(localized: "settings.json: \(first.message) (+\(issues.count - 1) more)")
+        let message = "\(fileName): \(first.message)"
+        guard issues.count > 1 else { return message }
+        return String(localized: "\(message) (+\(issues.count - 1) more)")
     }
 }

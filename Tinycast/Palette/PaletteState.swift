@@ -16,15 +16,16 @@ final class PaletteState {
     var query: String = "" { didSet { restoredSelection = nil } }
     @ObservationIgnored private(set) var restoredSelection: Int?
     var selection: Int = 0
+    var scrollIntent = ScrollIntent(kind: .top)
+
+    func clampedSelection(count: Int) -> Int {
+        count == 0 ? 0 : min(max(selection, 0), count - 1)
+    }
     /// True while an IME holds marked text, which leaves `query` empty. The panel publishes it.
     var isComposing = false
     var clipboardFilter: ClipboardFilter = .all {
         didSet { if oldValue != clipboardFilter { restoredSelection = nil } }
     }
-    var fileSearchFilter: FileSearchFilter = .all
-    var emojiCategoryFilter: EmojiCategoryFilter = .all
-    /// Nil means the configured default; zoom only overrides it for this picker session.
-    var emojiGridColumnsOverride: EmojiGridColumns?
     /// Ordering out leaves the SwiftUI tree mounted, so a media preview needs this to stop playing.
     private(set) var isVisible = false
     /// Changes every time the palette is shown so the search field can re-focus.
@@ -40,9 +41,6 @@ final class PaletteState {
     /// Bumped when AppKit resolves ⌘1…⌘0 to a slot index from the physical number row.
     private(set) var favoriteSlotToken = UUID()
     private(set) var favoriteSlotIndex: Int?
-    /// Bumped for ⌘0 / ⌘+ / ⌘-, which the panel claims before the field editor can.
-    private(set) var emojiGridZoomToken = UUID()
-    private(set) var emojiGridZoom: EmojiGridZoom?
     var forceExpanded = false
     /// The paste target, mirrored on every show; `prepare` resets the screen, not this.
     var pasteTarget: PasteTarget?
@@ -142,9 +140,6 @@ final class PaletteState {
         pendingArgumentEntryID = nil
         argumentEntryID = nil
         clipboardFilter = .all
-        fileSearchFilter = .all
-        emojiCategoryFilter = .all
-        emojiGridColumnsOverride = nil
         forceExpanded = false
         dropHoverHighlight()
         menuOpen = false
@@ -180,11 +175,6 @@ final class PaletteState {
     func noteFavoriteSlot(_ index: Int) {
         favoriteSlotIndex = index
         favoriteSlotToken = UUID()
-    }
-
-    func noteEmojiGridZoom(_ zoom: EmojiGridZoom) {
-        emojiGridZoom = zoom
-        emojiGridZoomToken = UUID()
     }
 
     func noteCommandHeld(_ held: Bool) {

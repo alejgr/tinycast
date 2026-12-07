@@ -81,11 +81,6 @@ struct DeepLinkTests {
         for (entryID, action) in storedRows(id: id, uuid: uuid) {
             expect(roundTrip(entryID) == action, "\(entryID) round-trips")
         }
-        let snippet = "/Users/me/Snippets/Sign off ✍️.md"
-        expect(
-            roundTrip(StoredSnippet.entryIDPrefix + snippet) == .snippet(id: snippet),
-            "a snippet's file path survives percent-encoding")
-
         expect(
             DeepLink.url(forEntryID: "command:clipboard-history", scheme: scheme)?.absoluteString
                 == "tinycast://command/clipboard-history",
@@ -107,10 +102,8 @@ struct DeepLinkTests {
             (CustomWindowSize.entryIDPrefix + uuid, .customWindowSize(id: id)),
             (WindowLayout.entryIDPrefix + uuid, .windowLayout(id: id)),
             (Room.entryIDPrefix + uuid, .windowRoom(id: id)),
-            (CustomQuickAction.entryIDPrefix + uuid, .quickAction(id: id)),
             (CustomCommand.entryIDPrefix + uuid, .customCommand(id: id)),
-            (Quicklink.entryIDPrefix + uuid, .quicklink(id: id)),
-            (AppleShortcut.entryIDPrefix + uuid, .appleShortcut(id: id))
+            (Quicklink.entryIDPrefix + uuid, .quicklink(id: id))
         ]
     }
 
@@ -122,16 +115,15 @@ struct DeepLinkTests {
         var actions = CommandID.allCases.compactMap(\.hotKeyAction)
         actions += SystemAction.ID.allCases.map { .systemAction(id: $0) }
         actions += WindowCommand.ID.allCases.map { .windowCommand(id: $0) }
-        actions.append(.snippet(id: "/Users/me/Snippets/a.md"))
         for action in actions {
             expect(
                 action.entryID.flatMap(HotKeyAction.init(entryID:)) == action,
                 "\(action.defaultsKey) names an entry ID that parses back to it")
         }
         let unnamed: [HotKeyAction] = [
-            .togglePalette, .dictation, .app(bundleID: "com.apple.Safari"),
+            .togglePalette, .app(bundleID: "com.apple.Safari"),
             .settingsPane(bundleID: "com.apple.Wallpaper-Settings.extension"),
-            .extensionCommand(entryID: "extension:demo/search"), .command(.quit)
+            .command(.quit)
         ]
         for action in unnamed {
             expect(action.entryID == nil, "\(action.defaultsKey) has no entry ID, so no link")
@@ -147,7 +139,7 @@ struct DeepLinkTests {
             "an unknown command has no link")
         expect(
             DeepLink.url(forEntryID: "extension:demo/search", scheme: scheme) == nil,
-            "extension commands keep their own link")
+            "removed extension commands have no link")
         expect(parse("raycast://command/clipboard-history") == nil, "built-in links are Tinycast's alone")
         expect(
             parse("tinycast-dev://command/clipboard-history") == nil,
@@ -157,10 +149,10 @@ struct DeepLinkTests {
             "a Debug build ignores Release's links")
         expect(
             parse("tinycast://extensions/demo/search") == nil,
-            "extension links fall through to their own router")
+            "removed extension links are rejected")
         expect(
             parse("tinycast://extensions/owner/demo/search?arguments=%7B%7D") == nil,
-            "an extension link with input still falls through")
+            "an extension link with input is also rejected")
         expect(resolve("tinycast://command") == nil, "a kind without an ID is not a command")
         expect(resolve("tinycast://command/") == nil, "an empty ID is not a command")
         expect(resolve("tinycast://command/nope") == nil, "an unknown command does not resolve")
@@ -172,9 +164,7 @@ struct DeepLinkTests {
             parse("tinycast://search?fallbackText=2%2B2") == .launcher(fallbackText: "2+2"),
             "search carries its text into the launcher")
         expect(parse("tinycast://search/more") == nil, "search takes no path")
-        expect(
-            parse("tinycast://settings/Permissions") == .settings(slug: "permissions"),
-            "a settings link names its tab, case-insensitively")
+        expect(parse("tinycast://settings/Permissions") == nil, "settings links are unavailable")
         expect(parse("tinycast://settings") == nil, "a settings link without a tab is refused")
         expect(parse("tinycast://settings/ai/providers") == nil, "a settings tab is one segment")
         expect(
@@ -255,7 +245,7 @@ struct DeepLinkTests {
     }
 
     static func encodingChecks() {
-        let entryID = "command:search-files"
+        let entryID = "command:search-quicklinks"
         let inputs: [DeepLinkInput] = [
             DeepLinkInput(fallbackText: "a & b = c + d # é 😀 %20"),
             DeepLinkInput(arguments: .named(["Query": "x/y?z", "Site": ""])),
@@ -267,7 +257,7 @@ struct DeepLinkTests {
             let url = DeepLink.url(forEntryID: entryID, scheme: scheme, input: original)
             let parsed = url.flatMap { DeepLink(url: $0, scheme: scheme) }
             expect(
-                parsed == .entry(.command(.searchFiles), original),
+                parsed == .entry(.command(.searchQuicklinks), original),
                 "\(url?.absoluteString ?? "nil") reads back as the input it was built from")
         }
         expect(
@@ -281,21 +271,10 @@ struct DeepLinkTests {
     }
 
     static func routeInputChecks() {
-        let note = "Groceries & plans?.md"
-        expect(
-            DeepLink.url(forNote: note, scheme: scheme).flatMap { DeepLink(url: $0, scheme: scheme) }
-                == .note(name: note),
-            "a note's link reads back as its file name")
-        expect(parse("tinycast://note/a/b.md") == nil, "a note name is one segment")
-        for name in [".", "..", "%2E%2E"] {
-            expect(parse("tinycast://note/\(name)") == nil, "\(name) is never a note")
-        }
-        let chat = UUID()
-        expect(
-            DeepLink.url(forChat: chat, scheme: scheme).flatMap { DeepLink(url: $0, scheme: scheme) }
-                == .chat(id: chat),
-            "a chat's link reads back as its ID")
-        expect(parse("tinycast://chat/nope") == nil, "a chat link needs a UUID")
+        expect(parse("tinycast://note/Groceries.md") == nil, "retired note links are rejected")
+        expect(parse("tinycast://snippet/example") == nil, "retired snippet links are rejected")
+        let quicklinkID = UUID()
+        expect(parse("tinycast://chat/\(UUID())") == nil, "removed chat links are rejected")
         expect(
             parse("tinycast://system-action/set-volume?fallbackText=40")
                 == .entry(
@@ -303,10 +282,10 @@ struct DeepLinkTests {
                     DeepLinkInput(fallbackText: "40")),
             "set-volume carries its level as input")
         expect(
-            DeepLinkSource.outside.mayRun(.quicklink(id: chat)), "a link from outside may open a quicklink")
-        expect(!DeepLinkSource.tinycast.mayRun(.quicklink(id: chat)), "a quicklink may not open a quicklink")
+            DeepLinkSource.outside.mayRun(.quicklink(id: quicklinkID)), "a link from outside may open a quicklink")
+        expect(!DeepLinkSource.tinycast.mayRun(.quicklink(id: quicklinkID)), "a quicklink may not open a quicklink")
         expect(
-            DeepLinkSource.tinycast.mayRun(.command(.searchFiles)),
+            DeepLinkSource.tinycast.mayRun(.command(.searchQuicklinks)),
             "a quicklink may open anything else")
     }
 
@@ -338,12 +317,12 @@ struct DeepLinkTests {
         let plain = DeepLinkInput.none
         let text = DeepLinkInput(fallbackText: "~/Downloads/")
         expect(
-            !DeepLinkConsentPolicy.requiresConsent(.command(.searchFiles), input: plain),
+            !DeepLinkConsentPolicy.requiresConsent(.command(.searchQuicklinks), input: plain),
             "a screen with no input never asks")
         expect(
-            DeepLinkConsentPolicy.requiresConsent(.command(.searchFiles), input: text),
+            DeepLinkConsentPolicy.requiresConsent(.command(.searchQuicklinks), input: text),
             "any input asks, since a page chose it")
-        let entryID = "snippet:/Users/me/What?.md"
+        let entryID = "example:entry?with-punctuation"
         let keyed = DeepLinkConsentPolicy.key(entryID: entryID, input: text)
         expect(
             keyed != DeepLinkConsentPolicy.key(entryID: entryID, input: plain),
@@ -354,7 +333,7 @@ struct DeepLinkTests {
                     entryID: entryID, input: DeepLinkInput(fallbackText: "~/")),
             "a grant covers only its exact input")
         let parts = DeepLinkConsentPolicy.parts(ofKey: keyed)
-        expect(parts?.entryID == entryID && parts?.input == text, "a key reads back, even with ? in a path")
+        expect(parts?.entryID == entryID && parts?.input == text, "a key reads back, even with ? in an ID")
         expect(
             DeepLinkConsentPolicy.parts(ofKey: "system-action:lock-screen")?.input == plain,
             "a plain key is the row alone")
@@ -365,14 +344,8 @@ struct DeepLinkTests {
             !DeepLinkConsentPolicy.requiresConsent(.command(.clipboardHistory)),
             "opening a Tinycast screen runs without asking")
         expect(
-            !DeepLinkConsentPolicy.requiresConsent(.command(.createQuicklink)),
-            "a create editor saves nothing on its own, so it runs without asking")
-        expect(
             DeepLinkConsentPolicy.requiresConsent(.command(.pasteSequentially)),
             "pasting into another app asks first")
-        expect(
-            DeepLinkConsentPolicy.requiresConsent(.command(.openCamera)),
-            "turning the camera on asks first")
         expect(
             DeepLinkConsentPolicy.requiresConsent(.windowCommand(id: .leftHalf)),
             "moving another app's window asks first")

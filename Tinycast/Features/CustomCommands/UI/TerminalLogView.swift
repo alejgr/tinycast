@@ -7,8 +7,7 @@ struct TerminalLogView: NSViewRepresentable {
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let inset = CGSize(width: Theme.Spacing.xxl, height: Theme.Spacing.xs)
-    /// Within this of the bottom counts as following along, matching the chat transcript's band.
-    private static let tailSlack = Theme.Spacing.chatFollowTailSlack
+    private static let tailSlack: CGFloat = 44
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 

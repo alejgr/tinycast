@@ -9,31 +9,32 @@ enum SettingsFileFormat {
 
     /// Every value under its section, in `SettingsFileKey` order; a key without one is left out.
     static func render(_ values: [SettingsFileKey: SettingsFileJSON]) -> Data {
-        var sections: [SettingsFileJSON.Member] = []
-        var members: [SettingsFileJSON.Member] = []
-        var section: String?
-        for key in SettingsFileKey.allCases {
-            guard let value = values[key] else { continue }
-            if let section, section != key.section {
-                sections.append(.init(key: section, value: .object(members)))
-                members.removeAll(keepingCapacity: true)
+        let sections: [SettingsFileJSON.Member] = SettingsFileKey.sections.compactMap { section in
+            if let key = SettingsFileKey(rawValue: section) {
+                return values[key].map { .init(key: section, value: $0) }
             }
-            section = key.section
-            members.append(.init(key: key.name, value: value))
+            let members: [SettingsFileJSON.Member] = SettingsFileKey.allCases
+                .filter { $0.section == section }
+                .compactMap { key in values[key].map { .init(key: key.name, value: $0) } }
+            return members.isEmpty ? nil : .init(key: section, value: .object(members))
         }
-        if let section { sections.append(.init(key: section, value: .object(members))) }
         return Data((text(.object(sections), indent: 0) + "\n").utf8)
     }
 
     /// Throws only when nothing in the file can be trusted; a single bad key is an issue instead.
-    static func parse(_ data: Data) throws(SettingsFileIssue) -> Parsed {
+    static func parse(_ data: Data, fileExtension: String = "json") throws(SettingsFileIssue) -> Parsed {
+        if fileExtension == "toml" { return try validate(SettingsFileTOML.parse(data)) }
         let object: Any
         do {
             object = try JSONSerialization.jsonObject(with: data)
         } catch {
             throw .invalidJSON(detail(of: error as NSError))
         }
-        guard let sections = SettingsFileJSON(jsonObject: object).members else {
+        return try validate(SettingsFileJSON(jsonObject: object))
+    }
+
+    private static func validate(_ document: SettingsFileJSON) throws(SettingsFileIssue) -> Parsed {
+        guard let sections = document.members else {
             throw .notAnObject(nil)
         }
 
@@ -45,6 +46,10 @@ enum SettingsFileFormat {
             }
             guard let members = section.value.members else {
                 parsed.issues.append(.notAnObject(section.key))
+                continue
+            }
+            if let key = SettingsFileKey(rawValue: section.key) {
+                parsed.values[key] = section.value
                 continue
             }
             for member in members {

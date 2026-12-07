@@ -1,6 +1,6 @@
 # Deeplinks
 
-Every launcher row that can take a hotkey can also be run by URL, and so can a note, a saved AI chat
+Every launcher row that can take a hotkey can also be run by URL, and so can a note
 and a one-off window size. Karabiner-Elements, a Shortcut, a script, a Stream Deck or a web page can
 drive Tinycast without a chord of its own:
 
@@ -45,11 +45,7 @@ Settings shortcut field; only the Settings window sets it.
 - **The scheme is the channel's own.** Release answers `tinycast://`, Debug `tinycast-dev://`, set by
   `TINYCAST_URL_SCHEME` in `project.yml` and read through `AppURLScheme`. `raycast://` and
   `com.raycast:` never reach a built-in.
-- **The built-in router never touches extension types.** `DeepLinkCoordinator.handles(_:)` leaves
-  the `extensions` host and every Raycast scheme to the extension branch of
-  `AppCore.handleOpenURL`. Copy Deeplink asks `ExtensionCoordinator.deepLink(forEntryID:arguments:)`
-  for an extension row, which builds it in the channel's scheme. Moving extensions out of the app
-  means deleting that one branch.
+- **Configuration lives in `settings.toml`.** Links can open the launcher and its supported commands.
 - **A link never runs shell text unasked.** Open in Browser, Run Shell Command and Quit have no link,
   and any link from outside that carries input asks first, so typed text is never one Return from
   a fallback row.
@@ -73,21 +69,12 @@ Settings shortcut field; only the Settings window sets it.
 | `tinycast://window-size?arguments={…}`      | Applies a size spelled out in the link                          |
 | `tinycast://window-layout/<uuid>`           | Applies a window layout                                         |
 | `tinycast://window-room/<uuid>`             | Enters a room                                                   |
-| `tinycast://quick-action/<uuid>`            | Runs a custom Quick Action                                      |
 | `tinycast://custom-command/<uuid>`          | Runs a custom command                                           |
 | `tinycast://quicklink/<uuid>`               | Opens a quicklink                                               |
-| `tinycast://apple-shortcut/<uuid>`          | Runs an Apple Shortcut                                          |
-| `tinycast://snippet/<percent-encoded path>` | Expands a snippet                                               |
-| `tinycast://note/<file name>`               | Opens that note                                                 |
-| `tinycast://chat/<uuid>`                    | Opens that saved chat in the AI Chat window                     |
-| `tinycast://settings/<tab>`                 | Opens Settings on a tab (`SettingsTab.slug`)                    |
-| `tinycast://extensions/<owner>/<ext>/<cmd>` | Extension command, see [extensions.md](extensions.md#deeplinks) |
 
 A row's path is its `AppEntry.id` with the first `:` turned into `/`: `command:clipboard-history`
-becomes `tinycast://command/clipboard-history`. Built-in commands use their `CommandID` slug. Quick
-AI keeps the slug it shipped with, `ai-chat`, and the AI Chat window is `ai-chat-window`. Rows you
-create are keyed by UUID, which survives a rename. A note is known only by its file name, so
-renaming a note breaks its link; the store then reports the missing file.
+becomes `tinycast://command/clipboard-history`. Built-in commands use their `CommandID` slug. Rows you
+create are keyed by UUID, which survives a rename.
 
 Applications and System Settings panes have no link: `open -a` and `x-apple.systempreferences:`
 already cover them.
@@ -109,31 +96,22 @@ ignored, because each built-in already knows whether it shows a screen.
 | ---------------------------- | -------------------------------------------------------------------------------------------- |
 | `search`                     | `fallbackText` is typed into the launcher                                                    |
 | A search screen (list below) | `fallbackText` opens it searching; a seeded screen never toggles shut                        |
-| `command/ai-chat`            | `fallbackText` is typed into Quick AI, never sent                                            |
-| `command/ai-chat-window`     | `fallbackText` joins the window's unsent line, never sent                                    |
-| `command/create-quicklink`   | `context` `{name, link, openWith}`, or a list of them; `fallbackText` is the link            |
-| `command/create-snippet`     | `context` `{name, text, keyword}`, or a list of them; `fallbackText` is the text             |
-| `command/create-note`        | `context` `{text}` or `fallbackText` becomes the new note's text                             |
 | `quicklink/<uuid>`           | `arguments` by argument name; `fallbackText` fills the first required one                    |
 | `custom-command/<uuid>`      | `arguments` as `["a", "b"]`, or by argument name; `fallbackText` is `$1`                     |
 | `system-action/set-volume`   | `arguments` `{volume}`, `["50"]` or `fallbackText`: `0`–`100`, `%` allowed; skips the picker |
 | `window-size`                | `arguments` `{width, height, anchor, x, y}`: `1200` is points, `60%` a share of the screen   |
 
-The search screens are `clipboard-history`, `search-emoji`, `calculator-history`,
-`search-quicklinks`, `search-files`, `define`, `search-snippets`, `search-custom-commands`,
+The search screens are `clipboard-history`, `calculator-history`,
+`search-quicklinks`, `search-custom-commands`,
 `search-menu-items` and `switch-windows`. A missing quicklink or custom-command argument opens the
 row's fields, as a hotkey with no selection does. Any other target ignores its input.
 
 - A `create-*` list asks once, then adds every item it can, skipping duplicates as a file import
   does, and reports the count in a HUD. A quicklink list's question shows each name and link.
-- A volume outside `0`–`100`, or a note named `.` or `..`, refuses the link before anything asks.
+- A volume outside `0`–`100` refuses the link before anything asks.
 - `openWith` is kept only when it names an installed app's bundle ID.
 - A window size refuses, rather than clamps, a value outside what a saved size allows. `anchor` is a
   `WindowLayoutAnchor` raw value (`top-left`, `center`, …) and `x`/`y` shift it in points.
-- Create Snippet with no input — from a link, a hotkey or the launcher — starts from the text
-  selected in the app in front, read through Accessibility (`AccessibilityText.selection(in:)`),
-  never by sending ⌘C.
-
 ## Consent
 
 `DeepLinkConsentPolicy.requiresConsent(_:input:)` decides. **A link from outside asks first when it
@@ -141,10 +119,9 @@ carries input, or when its target acts outside Tinycast.** The second half is an
 so a new command fails to build until it is classed:
 
 - **Never asks without input**: anything that only opens a Tinycast screen or editor — search
-  screens, Settings, notes, chats, the create commands, Quick AI.
-- **Always asks**: window commands and sizes, layouts, rooms, system actions, quicklinks, snippets,
-  custom commands, Apple Shortcuts, custom Quick Actions, the AI text actions, Paste Sequentially,
-  Open Camera, the meeting commands and Capture Window Layout.
+  screens and editors.
+- **Always asks**: window commands and sizes, layouts, rooms, system actions, quicklinks,
+  custom commands and Paste Sequentially.
 
 Input always asks because a page chose it: typed into the launcher it is one Return from a fallback
 row, and as arguments it reaches a script.
@@ -155,7 +132,7 @@ takes key and a stray Return must not run anything. A target that does not exist
 unknown link before any question, so a page cannot learn what exists by asking.
 
 Always Allow stores `DeepLinkConsentPolicy.key(entryID:input:)`: the row alone, or the row with its
-exact input, the row's ID percent-encoded so a `?` in a snippet path cannot fake the split. A grant
+exact input, the row's ID percent-encoded so the ID cannot be mistaken for part of the query. A grant
 never covers different input, so a Karabiner key with fixed text asks once and an attacker's text
 still asks. A search link's row is `search`. A size spelled out in a link is one target,
 `window-size`, whatever the size.
@@ -172,8 +149,6 @@ through LaunchServices either.
 - **Launcher rows**: ⇧⌘C, or ⌘K on the row. Values typed into the row's argument fields ride along:
   by name for a quicklink or an extension, in order for a custom command. Empty fields are dropped.
 - **Settings**: right-click any shortcut field. The link is the row's, with no fields typed.
-- **Notes**: the link button on a note switcher row.
-- **AI Chat**: the sidebar's menu on a saved chat, and the window's menu.
 
 ## Focus
 
@@ -182,8 +157,7 @@ app, so it does not take the menu bar, and the menu-bar owner is still the app t
 `FrontmostApp.current` returns that app when Tinycast itself is frontmost with no window of its own
 in key. `PaletteCoordinator.targetApp`, `WindowTarget.current()` and the palette's record of the app
 it covered all use it, so a window command, or a paste from a palette a link opened, reaches the
-right app. Pasting with the palette closed still needs the target app active, so snippets and Paste
-Sequentially want `open -g`.
+right app. Pasting with the palette closed still needs the target app active, so Paste Sequentially uses `open -g`.
 
 ## Karabiner-Elements
 

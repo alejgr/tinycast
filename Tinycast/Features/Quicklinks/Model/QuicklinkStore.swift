@@ -29,27 +29,27 @@ final class QuicklinkStore {
         """
 
     private let dbURL: URL
+    private let fileDriven: Bool
     @ObservationIgnored private var db: OpaquePointer?
     @ObservationIgnored private var upsertStmt: OpaquePointer?
     @ObservationIgnored private var loadStmt: OpaquePointer?
     @ObservationIgnored private var deleteStmt: OpaquePointer?
 
     /// `directory` defaults per channel; the harness passes a throwaway one.
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, fileDriven: Bool = false) {
+        self.fileDriven = fileDriven
         let base = directory ?? Self.defaultDirectory
         dbURL = base.appendingPathComponent("quicklinks.sqlite3")
+        if fileDriven { return }
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         isAvailable = openDatabase()
         // A failed open leaves the file alone: this is authored data, so report, never delete.
         if !isAvailable { closeDatabase() }
     }
 
-    /// Under Application Support, the same per-channel root snippets use.
+    /// Under Application Support, scoped to the current bundle identifier.
     private static var defaultDirectory: URL {
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.abueammar.tinycast"
-        return FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(bundleID, isDirectory: true)
+        AppPaths.applicationSupportLocation()
     }
 
     // Isolated so teardown may touch the main-actor pointers; the release is already on main.
@@ -84,9 +84,19 @@ final class QuicklinkStore {
         Quicklink.id(fromEntryID: entryID).flatMap(quicklink)
     }
 
+    func applyFileRecords(_ records: [Quicklink]) throws(QuicklinkError) {
+        guard fileDriven else { throw .storageUnavailable }
+        var library: [Quicklink] = []
+        for record in records {
+            library.append(try validated(record, among: library))
+        }
+        commit(library.sorted(by: Quicklink.precedes))
+    }
+
     // Takes a whole draft, so adding an option doesn't churn every call site.
     @discardableResult
     func add(_ draft: Quicklink) throws(QuicklinkError) -> Quicklink {
+        guard isAvailable else { throw .storageUnavailable }
         let value = try validated(draft, among: quicklinks)
         try write(value)
         return value
@@ -217,7 +227,6 @@ final class QuicklinkStore {
     private func validated(
         _ draft: Quicklink, among library: [Quicklink]
     ) throws(QuicklinkError) -> Quicklink {
-        guard isAvailable else { throw .storageUnavailable }
         var value = draft
         value.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         value.link = draft.link.trimmingCharacters(in: .whitespacesAndNewlines)

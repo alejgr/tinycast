@@ -12,15 +12,61 @@ struct LauncherSettingsFileTests {
     private static let chordText = "cmd+shift+key-\(kVK_ANSI_V)"
     private static let bundleID = "com.example.launcher-file-test"
 
-    static func main() {
+    static func main() throws {
         testInvalidRecords()
-        testOutsideScopes()
-        testWaitingRecords()
-        testDeletedWaitingRecord()
+        try testAppRegistration()
         testMovedShortcut()
+        try testReloadShortcut()
+        try testQuicklinksInTOML()
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    private static func testReloadShortcut() throws {
+        let fixture = Fixture()
+        let text = "[general]\nreloadShortcut = \"\(chordText)\"\n"
+        let parsed = try SettingsFileFormat.parse(Data(text.utf8), fileExtension: "toml")
+        guard let shortcut = parsed.values[.reloadShortcut] else {
+            return check("TOML reads the reload shortcut", false)
+        }
+        let action = HotKeyAction.command(.reloadConfiguration)
+        let binding = fixture.shortcuts.binding(
+            for: .reloadShortcut, action: action, name: CommandID.reloadConfiguration.name)
+        check("the reload shortcut is accepted", binding.write(shortcut).isEmpty)
+        check("the reload shortcut registers without conflicts", fixture.shortcuts.commit().isEmpty)
+        var dispatched: [CommandID] = []
+        fixture.hotKeys.onRunCommand = { dispatched.append($0) }
+        let registration = HotKeyCenter.current?.entries[action.defaultsKey]
+        check("the reload shortcut registers its chord", registration?.shortcut == chord.shortcut)
+        fixture.visibility.setKindEnabled(false, for: .command)
+        registration?.onKeyDown(0)
+        check("the registered chord dispatches Reload Configuration", dispatched == [.reloadConfiguration])
+        let entry = CommandCatalog.makeEntry(.reloadConfiguration)
+        check("reload is searchable when built-ins are disabled", fixture.visibility.isVisible(entry))
+        check("reload shortcuts work when built-ins are disabled", fixture.visibility.allowsHotKey(action))
+    }
+
+    private static func testQuicklinksInTOML() throws {
+        let fixture = Fixture()
+        let store = QuicklinkStore(fileDriven: true)
+        let binding = QuicklinkSettingsFile(store: store, shortcuts: fixture.shortcuts).binding
+        let file = """
+            [[quicklinks.items]]
+            name = "Example"
+            link = "https://example.com/doc"
+            shortcut = "\(chordText)"
+            """
+        let parsed = try SettingsFileFormat.parse(Data(file.utf8), fileExtension: "toml")
+        guard let items = parsed.values[.quicklinkItems] else { return check("TOML reads quicklinks", false) }
+        check("TOML items load into the library", binding.write(items).isEmpty)
+        check("the configured shortcut commits", fixture.shortcuts.commit().isEmpty)
+        guard let quicklink = store.quicklinks.first else { return check("a link is loaded", false) }
+        let action = HotKeyAction.quicklink(id: quicklink.id)
+        check("the shortcut belongs to the file record", fixture.hotKeys.binding(for: action) == chord)
+        check("rereading the link preserves its identity", binding.write(items).isEmpty && store.quicklinks == [quicklink])
+        check("clearing the file list succeeds", binding.write(.array([])).isEmpty)
+        check("clearing the file list releases its shortcut", fixture.hotKeys.binding(for: action) == nil)
     }
 
     private static func testInvalidRecords() {
@@ -68,102 +114,53 @@ struct LauncherSettingsFileTests {
         check("deletion restores visibility", fixture.visibility.isItemVisible(key: key))
     }
 
-    private static func testOutsideScopes() {
+    private static func testAppRegistration() throws {
         let fixture = Fixture()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "settings.toml")
+        let binding = fixture.file.appsBinding(for: .applications)
+        let repository = SettingsFileRepository(fileURL: url, bindings: [binding], commit: fixture.shortcuts.commit)
         let action = HotKeyAction.app(bundleID: bundleID)
-        fixture.hotKeys.setBinding(chord, for: action)
-        fixture.aliases.setAlias("outside", for: bundleID)
-        fixture.visibility.setItemVisible(false, forKey: bundleID)
-        let binding = fixture.file.appsBinding(for: .applications)
+        let staleAction = HotKeyAction.app(bundleID: "com.example.unlisted")
+        fixture.hotKeys.setBinding(chord, for: staleAction)
 
+        func reload(_ toml: String) throws -> Bool {
+            try Data(toml.utf8).write(to: url)
+            return repository.reload()
+        }
+
+        let table = "[applications.\"\(bundleID)\"]\n"
+        let initial = try reload(table + """
+            shortcut = "\(chordText)"
+            alias = "work"
+            showInLauncher = false
+            """)
+        check("configuring a hidden app with a shortcut succeeds", initial)
+        check("only the stated app is registered", fixture.index.registeredAppIDs == [bundleID])
+        check("unlisted shortcuts cannot conflict with a configured shortcut",
+              fixture.hotKeys.binding(for: staleAction) == nil && fixture.hotKeys.binding(for: action) == chord)
+        check("an explicit hidden app stays hidden", !fixture.visibility.isItemVisible(key: bundleID))
+        AppLauncher.toggledBundleIDs.removeAll()
+        HotKeyCenter.current?.entries[action.defaultsKey]?.onKeyDown(0)
+        check("the registered chord launches the configured app", AppLauncher.toggledBundleIDs == [bundleID])
+
+        let invalid = try reload(table + "showInLauncher = 5")
+        check("a malformed record preserves the previous registration", !invalid)
+        check("its existing shortcut survives", fixture.hotKeys.binding(for: action) == chord)
+
+        let defaults = try reload(table)
+        check("an empty table registers the app", defaults && fixture.index.registeredAppIDs == [bundleID])
+        check("the empty record survives readback", binding.read()[bundleID] != nil)
         check(
-            "clearing the last shortcut applies",
-            binding.write(
-                .object([
-                    bundleID: .object(["shortcut": .null])
-                ])
-            ).isEmpty)
-        check("there is no shortcut to commit", fixture.shortcuts.commit().isEmpty)
-        check("the app is unbound", fixture.hotKeys.binding(for: action) == nil)
-        let saved = binding.read()[bundleID]
-        check("its record still renders", saved != nil)
-        check("its alias still renders", saved?["alias"] == "outside")
-        check("its hidden state still renders", saved?["showInLauncher"] == false)
+            "omitting the shortcut removes the binding and registration",
+            fixture.hotKeys.binding(for: action) == nil && HotKeyCenter.current?.entries[action.defaultsKey] == nil)
+        check("omitting the alias clears it", fixture.aliases.alias(for: bundleID) == nil)
+        check("visibility defaults to true", fixture.visibility.isItemVisible(key: bundleID))
 
-        check(
-            "a partial edit still finds the app",
-            binding.write(
-                .object([
-                    bundleID: .object(["alias": "renamed"])
-                ])
-            ).isEmpty)
-        check("the new alias applies", fixture.aliases.alias(for: bundleID) == "renamed")
-        check("a scan keeps that record", fixture.file.applyInstalled().isEmpty)
-        check("a scan does not restore the cleared shortcut", fixture.hotKeys.binding(for: action) == nil)
-
-        check("deleting the retained record applies", binding.write(.object([])).isEmpty)
-        check("deletion clears its alias", fixture.aliases.alias(for: bundleID) == nil)
-        check("deletion restores visibility", fixture.visibility.isItemVisible(key: bundleID))
-        check("the deleted record no longer renders", binding.read()[bundleID] == nil)
-    }
-
-    private static func testWaitingRecords() {
-        let fixture = Fixture()
-        let binding = fixture.file.appsBinding(for: .applications)
-        let record: SettingsFileJSON = .object([
-            "shortcut": chordText.settingsJSON, "alias": "later", "showInLauncher": true
-        ])
-        check("an unknown app's record is accepted", binding.write(.object([bundleID: record])).isEmpty)
-        check("waiting records bind nothing", fixture.shortcuts.commit().isEmpty)
-        check("waiting records apply no alias", fixture.aliases.alias(for: bundleID) == nil)
-
-        check(
-            "a waiting record accepts a partial edit",
-            binding.write(
-                .object([
-                    bundleID: .object(["showInLauncher": false])
-                ])
-            ).isEmpty)
-        let saved = binding.read()[bundleID]
-        check("the waiting shortcut is preserved", saved?["shortcut"] == chordText.settingsJSON)
-        check("the waiting alias is preserved", saved?["alias"] == "later")
-        check("the waiting visibility changes", saved?["showInLauncher"] == false)
-        check("a malformed waiting record is reported", binding.write(.object([bundleID: false])).count == 1)
-        check("a malformed waiting record keeps its values", binding.read()[bundleID] == saved)
-
-        fixture.index.apps = [entry(bundleID, kind: .application)]
-        check("the first scan applies the waiting record", fixture.file.applyInstalled().isEmpty)
-        check("the shortcut is bound", fixture.hotKeys.binding(for: .app(bundleID: bundleID)) == chord)
-        check("the alias is applied", fixture.aliases.alias(for: bundleID) == "later")
-        check("the app is hidden", !fixture.visibility.isItemVisible(key: bundleID))
-        fixture.aliases.setAlias("edited in app", for: bundleID)
-        check("a second scan has nothing to apply", fixture.file.applyInstalled().isEmpty)
-        check(
-            "a second scan does not replay the file", fixture.aliases.alias(for: bundleID) == "edited in app")
-
-        fixture.index.apps = []
-        fixture.hotKeys.setBinding(nil, for: .app(bundleID: bundleID))
-        check(
-            "a previously applied record stays in the mirror",
-            binding.read()[bundleID]?["alias"] == "edited in app")
-    }
-
-    private static func testDeletedWaitingRecord() {
-        let fixture = Fixture()
-        let binding = fixture.file.panesBinding(for: .systemSettings)
-        check(
-            "a waiting pane's record is accepted",
-            binding.write(
-                .object([
-                    bundleID: .object(["shortcut": chordText.settingsJSON, "alias": "pane"])
-                ])
-            ).isEmpty)
-        check("deleting a waiting record applies", binding.write(.object([])).isEmpty)
-        fixture.index.apps = [entry(bundleID, kind: .systemSettings)]
-        check("a deleted waiting record is not applied", fixture.file.applyInstalled().isEmpty)
-        check(
-            "the pane stays unbound", fixture.hotKeys.binding(for: .settingsPane(bundleID: bundleID)) == nil)
-        check("the pane has no stale alias", fixture.aliases.alias(for: bundleID) == nil)
+        let omitted = try reload("[general]\nlanguage = \"es\"\n")
+        check("omitting the app list clears registrations", omitted && fixture.index.registeredAppIDs.isEmpty)
     }
 
     private static func testMovedShortcut() {
@@ -180,12 +177,6 @@ struct LauncherSettingsFileTests {
             "Clipboard History releases it", fixture.hotKeys.binding(for: .command(.clipboardHistory)) == nil)
     }
 
-    private static func entry(_ bundleID: String, kind: AppEntry.Kind) -> AppEntry {
-        AppEntry(
-            id: bundleID, name: "Fixture", url: URL(fileURLWithPath: "/fixture"),
-            bundleID: bundleID, kind: kind)
-    }
-
     private static func check(_ description: String, _ condition: @autoclosure () -> Bool) {
         if condition() {
             print("PASS  \(description)")
@@ -198,7 +189,7 @@ struct LauncherSettingsFileTests {
     @MainActor
     private final class Fixture {
         let index = AppIndex()
-        let hotKeys = HotKeyManager()
+        let hotKeys: HotKeyManager
         let aliases: AliasStore
         let visibility: VisibilityStore
         let shortcuts: HotKeySettingsFile
@@ -208,8 +199,10 @@ struct LauncherSettingsFileTests {
 
         init() {
             defaults = UserDefaults(suiteName: suite)!
+            hotKeys = HotKeyManager(defaults: defaults)
             aliases = AliasStore(defaults: defaults)
             visibility = VisibilityStore(defaults: defaults)
+            hotKeys.allowsAction = { [visibility] in visibility.allowsHotKey($0) }
             shortcuts = HotKeySettingsFile(hotKeys: hotKeys)
             file = LauncherSettingsFile(
                 appIndex: index, aliases: aliases, visibility: visibility, shortcuts: shortcuts)
@@ -221,7 +214,7 @@ struct LauncherSettingsFileTests {
 
 // In-memory scanning and Carbon keep the shipped bindings and stores safe to test.
 struct AppEntry: Sendable {
-    enum Kind: String, Sendable { case application, systemSettings, systemAction, command, quickAction }
+    enum Kind: String, Sendable { case application, systemSettings, systemAction, command }
     let id: String
     let name: String
     let url: URL
@@ -236,23 +229,7 @@ struct AppEntry: Sendable {
 @MainActor
 @Observable
 final class AppIndex {
-    var apps: [AppEntry] = []
-}
+    private(set) var registeredAppIDs: Set<String> = []
 
-@MainActor
-@Observable
-final class HotKeyManager {
-    private var bindings: [HotKeyAction: HotKeyBinding] = [:]
-    var boundBundleIDs: [String] {
-        bindings.keys.compactMap { if case .app(let id) = $0 { id } else { nil } }
-    }
-    var boundPaneBundleIDs: [String] {
-        bindings.keys.compactMap { if case .settingsPane(let id) = $0 { id } else { nil } }
-    }
-    func binding(for action: HotKeyAction) -> HotKeyBinding? { bindings[action] }
-    func setBinding(_ binding: HotKeyBinding?, for action: HotKeyAction) { bindings[action] = binding }
-    func conflictOwner(of binding: HotKeyBinding, excluding action: HotKeyAction) -> String? {
-        bindings.first { $0.key != action && binding.conflicts(with: $0.value) }
-            .map { String(describing: $0.key) }
-    }
+    func setRegisteredApps(_ ids: Set<String>) { registeredAppIDs = ids }
 }

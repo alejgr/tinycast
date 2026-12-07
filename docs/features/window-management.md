@@ -226,10 +226,8 @@ Our panels are `.nonactivatingPanel`, so opening one never makes Tinycast frontm
 is looking at. `WindowTarget` is the answer to "what does this command act on": it prefers a key
 window of ours, falling back to the frontmost app only when there is none.
 
-`canBecomeMain` is the filter, and it needed no new flag — every transient panel in the app already
-declines it, which leaves exactly the Notes editor and the `AppWindowController` windows. When a key
-child is in front, such as the note switcher that `addChildWindow`s itself onto the editor,
-`WindowTarget` looks one level up through `parent` so the command still places the editor.
+`WindowTarget` uses `canBecomeMain` to skip transient panels. If a key child window has a
+main-capable parent, the command targets that parent.
 
 `PalettePanel` is the one main-capable panel of ours and would pass the filter. It never reaches
 here, because `WindowCommandCoordinator.handOffTarget()` branches on `paletteCoordinator.isVisible`
@@ -239,13 +237,7 @@ from whatever held key at summon time regardless of which app was frontmost — 
 this section exists.
 
 Fullscreen on a window of ours fires when it is `.resizable` and its `collectionBehavior` opts out of
-neither `.fullScreenAuxiliary` nor `.fullScreenNone`. AppKit fullscreens a resizable window without
-ever setting `.fullScreenPrimary` on it, so testing that flag would make Fullscreen a silent no-op on
-Settings. The Notes panel is `.fullScreenAuxiliary` and stays a no-op, as an unwilling external
-window already is.
-
-This mirrors `InjectionTarget` in [Text injection](text-injection.md), which solved the same problem
-for keystrokes: same shape, same `Service/` position, one idea applied twice.
+neither `.fullScreenAuxiliary` nor `.fullScreenNone`. AppKit can fullscreen a resizable window without `.fullScreenPrimary`.
 
 ## Applying a placement
 
@@ -413,12 +405,12 @@ and every shortcut stays editable afterwards.
   window commands, inside the same section. Custom sizes and their bindings ride in settings backups.
 - **Settings** — `windowManagementEnabled` (off), `windowManagementShowInLauncher` (on), `windowGap`
   (0), `windowCycle` (`.off`), `windowWrapsDisplays` (on) and `windowKeepsProportions` (on). All six
-  ride in settings backups: unlike `snippetsEnabled` they grant no permission class of their own.
+  grant no permission class of their own.
 - **Per-command visibility** reuses `VisibilityStore` as-is; clearing a recorded shortcut is how a
   hotkey is disabled, so there is no separate per-command enabled flag. Each command and custom-size
   row carries an alias field, dimmed while its entry is hidden from the launcher. Window commands
   deliberately get **no** launcher-category pane of their own — they are managed inside Settings ›
-  Window Management, the same call already made for snippets.
+  Window Management.
 
 ## Testing
 
