@@ -2,8 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 
 enum Paster {
-    /// Stamped on Tinycast's own synthetic keystrokes so the snippet keyword tap can skip them.
-    static let tinycastEventTag: Int64 = 0x54494E59
 
     /// Covers the gap between `activate()` returning and the target app accepting a keystroke.
     private static let activationDelay: TimeInterval = 0.08
@@ -38,17 +36,16 @@ enum Paster {
 
     /// Put the item on the pasteboard without pasting; the marker stops re-capture.
     @MainActor @discardableResult
-    static func copy(
-        _ item: ClipboardItem, store: ClipboardStore, to pb: NSPasteboard = .general
-    ) -> Bool {
-        guard write(item, store: store, to: pb) else { return false }
+    static func copy(_ item: ClipboardItem, store: ClipboardStore) -> Bool {
+        guard write(item, store: store) else { return false }
         store.promote(item)
         return true
     }
 
     /// Put a string on the pasteboard unmarked, so it enters history like any other copy.
     @MainActor @discardableResult
-    static func copyPlainText(_ text: String, to pb: NSPasteboard = .general) -> Bool {
+    static func copyPlainText(_ text: String) -> Bool {
+        let pb = NSPasteboard.general
         pb.clearContents()
         pb.declareTypes([.string], owner: nil)
         return pb.setString(text, forType: .string)
@@ -169,8 +166,6 @@ enum Paster {
 
         down.flags = .maskCommand
         up.flags = .maskCommand
-        down.setIntegerValueField(.eventSourceUserData, value: tinycastEventTag)
-        up.setIntegerValueField(.eventSourceUserData, value: tinycastEventTag)
 
         if let pid {
             down.postToPid(pid)

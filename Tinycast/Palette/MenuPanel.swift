@@ -29,9 +29,6 @@ final class MenuPanel: NSPanel, AnimatedPanel {
         case .mouseMoved: paletteState?.notePointerMoved(to: NSEvent.mouseLocation)
         case .keyDown, .scrollWheel:
             paletteState?.disarmHoverHighlight(pointerAt: NSEvent.mouseLocation)
-            if event.type == .keyDown, event.modifierFlags.contains(.command) {
-                paletteState?.noteCommandChord()
-            }
         case .flagsChanged:
             paletteState?.noteCommandHeld(event.modifierFlags.contains(.command))
         default: break

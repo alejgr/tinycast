@@ -6,9 +6,12 @@ final class MessageHUDController {
     private let presenter: HUDPresenter
     private let settings: AppSettings
 
-    init(settings: AppSettings, presenter: HUDPresenter) {
+    init(settings: AppSettings) {
         self.settings = settings
-        self.presenter = presenter
+        presenter = HUDPresenter(
+            anchor: .edgeInset(Theme.Size.hudEdgeOffset),
+            dwell: Theme.Duration.messageHUD,
+            screen: { settings.openOnCursorScreen ? .underCursor : .primary })
     }
 
     func show(message: String, tone: DialogTone = .success) {

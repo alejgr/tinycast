@@ -36,11 +36,6 @@ struct ClipboardItem: Identifiable, Hashable, Sendable {
         }
     }
 
-    var offersQuickLook: Bool {
-        guard let path = imagePath ?? filePath else { return false }
-        return QuickLookPolicy.supports(URL(filePath: path, directoryHint: .inferFromPath))
-    }
-
     init(text: String, sourceBundleID: String?) {
         self.init(
             id: UUID(), kind: .text, text: text, imagePath: nil, createdAt: Date(),
@@ -197,7 +192,7 @@ final class ClipboardStore {
     private var searchRevision = 0
     @ObservationIgnored private(set) var textSearchEnabled = false
     @ObservationIgnored private var textSearchActive = true
-    @ObservationIgnored private(set) var textSearchTask: Task<Void, Never>?
+    @ObservationIgnored private var textSearchTask: Task<Void, Never>?
     @ObservationIgnored private var textSearchNeedsRefresh = false
     @ObservationIgnored private var textSearchQuery: String?
     @ObservationIgnored private var textSearchFilter: ClipboardFilter?
@@ -205,8 +200,6 @@ final class ClipboardStore {
     @ObservationIgnored private var textSearchMatches: [ClipboardItem] = []
 
     var maxAge: TimeInterval = ClipboardRetention.threeMonths.maxAge
-    /// Set when `open` discarded an unreadable file; iCloud Sync clears it after merging again.
-    var wasRebuilt = false
 
     /// One-entry memo so repeated renders reuse the FTS result; cleared when `items` changes.
     @ObservationIgnored private var searchCache:
@@ -219,19 +212,10 @@ final class ClipboardStore {
     nonisolated private static let memoryWindow = 1000
     /// The most unpinned rows any one query answers with, ordinary and OCR-only alike.
     nonisolated private static let searchLimit = 200
-    /// Long enough to outlast a sync merge, which holds the write lock on its own connection.
-    nonisolated private static let busyTimeout: Int32 = 5_000
-    /// Above every row, which is what keeps rowid order the history's recency.
-    nonisolated private static let nextRowID = "(SELECT COALESCE(MAX(rowid), 0) + 1 FROM items)"
 
     nonisolated private static let insertSQL = """
         INSERT INTO items(id, kind, text, image_path, created_at, source_app, pinned_at)
         VALUES(?,?,?,?,?,?,?)
-        """
-    nonisolated private static let upsertSQL = """
-        \(insertSQL)
-        ON CONFLICT(id) DO UPDATE SET
-          created_at = excluded.created_at, pinned_at = excluded.pinned_at
         """
 
     private static let schema = """
@@ -301,29 +285,26 @@ final class ClipboardStore {
     @ObservationIgnored private var staleImagesStmt: OpaquePointer?
     @ObservationIgnored private var deleteStaleStmt: OpaquePointer?
 
-    /// `directory` defaults to the per-channel store; a suite passes a throwaway one.
-    init(directory: URL? = nil, opensDatabase: Bool = true) {
+    /// `directory` defaults to the per-channel store; the harness passes a throwaway one.
+    init(directory: URL? = nil) {
         let base = directory ?? Self.defaultDirectory
         imagesDir = base.appendingPathComponent("images", isDirectory: true)
         dbURL = base.appendingPathComponent("clipboard.sqlite3")
-        if opensDatabase { open() }
+        try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        open()
     }
 
     /// Idempotent, so the coordinator can re-open the file when the feature is switched back on.
     func open() {
         guard db == nil else { return }
-        try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
         if openDatabase() { return }
         // Captured, not authored: discard a corrupt or outdated database and start over.
         closeDatabase()
         for suffix in ["", "-wal", "-shm"] {
             try? FileManager.default.removeItem(atPath: dbURL.path + suffix)
         }
-        wasRebuilt = true
         if !openDatabase() { closeDatabase() }
     }
-
-    var isOpen: Bool { db != nil }
 
     /// Every accessor is statement-guarded, so a closed store answers as an empty history.
     func close() {
@@ -336,10 +317,7 @@ final class ClipboardStore {
 
     /// Application Support, not Caches: a history the OS may reclaim is not a history.
     private static var defaultDirectory: URL {
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.abueammar.tinycast"
-        return FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(bundleID, isDirectory: true)
+        AppPaths.applicationSupportLocation()
     }
 
     // Isolated so teardown may touch the main-actor pointers; the release is already on main.
@@ -415,17 +393,6 @@ final class ClipboardStore {
             return
         }
         insert(item)
-    }
-
-    /// The ids that didn't land, so iCloud Sync tries them again.
-    func applySynced(
-        _ arrivals: [ClipboardItem], images: [String: Data], removing removed: Set<UUID>
-    ) async -> Set<UUID> {
-        guard isOpen else { return Set(arrivals.map(\.id)).union(removed) }
-        let failed = await Self.writeSynced(
-            arrivals, images: images, removing: removed, inDatabaseAt: dbURL, imagesDir: imagesDir)
-        if isOpen { load() }
-        return failed
     }
 
     /// Bulk-insert from an import: original timestamps, external image paths, deduped.
@@ -600,19 +567,6 @@ final class ClipboardStore {
     /// Only an owned blob is immutable and ours, so only it may grow downscaled copies.
     func ownsImage(of item: ClipboardItem) -> Bool {
         item.imagePath.map(owns) ?? false
-    }
-
-    func item(id: UUID) -> ClipboardItem? {
-        guard
-            let stmt = prepare(
-                """
-                SELECT id, kind, text, image_path, created_at, source_app, pinned_at
-                FROM items WHERE id = ?
-                """)
-        else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT)
-        return sqlite3_step(stmt) == SQLITE_ROW ? Self.row(stmt) : nil
     }
 
     func imageURL(for item: ClipboardItem) -> URL? {
@@ -864,7 +818,8 @@ final class ClipboardStore {
     private func reinsert(_ updated: ClipboardItem) {
         if let stmt = prepare(
             """
-            UPDATE items SET rowid = \(Self.nextRowID), created_at = ?1, pinned_at = ?2 WHERE id = ?3
+            UPDATE items SET rowid = (SELECT COALESCE(MAX(rowid), 0) + 1 FROM items),
+              created_at = ?1, pinned_at = ?2 WHERE id = ?3
             """)
         {
             sqlite3_bind_double(stmt, 1, updated.createdAt.timeIntervalSince1970)
@@ -897,8 +852,7 @@ final class ClipboardStore {
         prune()
     }
 
-    @discardableResult
-    nonisolated private static func bindAndInsert(_ stmt: OpaquePointer, _ item: ClipboardItem) -> Bool {
+    nonisolated private static func bindAndInsert(_ stmt: OpaquePointer, _ item: ClipboardItem) {
         sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 2, item.kind.rawValue, -1, SQLITE_TRANSIENT)
         if let text = item.text {
@@ -922,18 +876,13 @@ final class ClipboardStore {
         } else {
             sqlite3_bind_null(stmt, 7)
         }
-        let inserted = sqlite3_step(stmt) == SQLITE_DONE
+        sqlite3_step(stmt)
         sqlite3_reset(stmt)
         sqlite3_clear_bindings(stmt)
-        return inserted
-    }
-
-    private func owns(_ path: String) -> Bool {
-        Self.owns(path, in: imagesDir)
     }
 
     /// Whether a path is inside our images directory; only those are ours to delete.
-    nonisolated static func owns(_ path: String, in imagesDir: URL) -> Bool {
+    private func owns(_ path: String) -> Bool {
         path.hasPrefix(imagesDir.path + "/")
     }
 
@@ -991,7 +940,6 @@ final class ClipboardStore {
                 == SQLITE_OK,
             sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK
         else { return false }
-        sqlite3_busy_timeout(db, Self.busyTimeout)
         insertStmt = prepare(Self.insertSQL)
         // Two indexed branches, deliberately not one OR. See docs/features/clipboard.md#store.
         loadStmt = prepare(
@@ -1027,10 +975,6 @@ final class ClipboardStore {
     }
 
     private func prepare(_ sql: String) -> OpaquePointer? {
-        Self.prepare(sql, in: db)
-    }
-
-    nonisolated private static func prepare(_ sql: String, in db: OpaquePointer?) -> OpaquePointer? {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
         return stmt
@@ -1053,111 +997,6 @@ final class ClipboardStore {
         db = nil
     }
 
-    /// An image row lands only with its blob on disk, and a blob goes only once its delete commits.
-    @concurrent
-    private static func writeSynced(
-        _ arrivals: [ClipboardItem], images: [String: Data], removing removed: Set<UUID>,
-        inDatabaseAt url: URL, imagesDir: URL
-    ) async -> Set<UUID> {
-        var failed: Set<UUID> = []
-        var written: [String] = []
-        let arrivals = arrivals.filter { item in
-            guard let path = item.imagePath, let data = images[path] else { return true }
-            guard (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else {
-                failed.insert(item.id)
-                return false
-            }
-            written.append(path)
-            return true
-        }
-        guard
-            let orphaned = commitSynced(
-                arrivals, removing: removed, inDatabaseAt: url, imagesDir: imagesDir)
-        else {
-            for path in written { removeBlob(atPath: path) }
-            return failed.union(arrivals.map(\.id)).union(removed)
-        }
-        for path in orphaned { removeBlob(atPath: path) }
-        return failed
-    }
-
-    /// The owned blobs the removals freed, or nil once anything failed and the batch rolled back.
-    nonisolated private static func commitSynced(
-        _ arrivals: [ClipboardItem], removing removed: Set<UUID>, inDatabaseAt url: URL,
-        imagesDir: URL
-    ) -> [String]? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
-            sqlite3_close_v2(db)
-            return nil
-        }
-        defer { sqlite3_close_v2(db) }
-        sqlite3_busy_timeout(db, busyTimeout)
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return nil }
-        guard let orphaned = deleteRows(removed, in: db, imagesDir: imagesDir),
-            upsertRows(arrivals, in: db),
-            arrivals.map(\.createdAt).min().map({ resequence(db, since: $0) }) ?? true,
-            sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK
-        else {
-            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            return nil
-        }
-        return orphaned
-    }
-
-    nonisolated private static func deleteRows(
-        _ ids: Set<UUID>, in db: OpaquePointer?, imagesDir: URL
-    ) -> [String]? {
-        guard let stmt = prepare("DELETE FROM items WHERE id = ? RETURNING image_path", in: db) else {
-            return nil
-        }
-        defer { sqlite3_finalize(stmt) }
-        var orphaned: [String] = []
-        for id in ids {
-            sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT)
-            var result = sqlite3_step(stmt)
-            while result == SQLITE_ROW {
-                if let path = columnString(stmt, 0), owns(path, in: imagesDir) { orphaned.append(path) }
-                result = sqlite3_step(stmt)
-            }
-            sqlite3_reset(stmt)
-            guard result == SQLITE_DONE else { return nil }
-        }
-        return orphaned
-    }
-
-    nonisolated private static func upsertRows(_ items: [ClipboardItem], in db: OpaquePointer?) -> Bool {
-        guard let stmt = prepare(upsertSQL, in: db) else { return false }
-        defer { sqlite3_finalize(stmt) }
-        return items.allSatisfy { bindAndInsert(stmt, $0) }
-    }
-
-    nonisolated private static func resequence(_ db: OpaquePointer?, since date: Date) -> Bool {
-        guard
-            let select = prepare(
-                "SELECT id FROM items WHERE created_at >= ? ORDER BY created_at, rowid", in: db)
-        else { return false }
-        sqlite3_bind_double(select, 1, date.timeIntervalSince1970)
-        var ids: [String] = []
-        var result = sqlite3_step(select)
-        while result == SQLITE_ROW {
-            if let id = columnString(select, 0) { ids.append(id) }
-            result = sqlite3_step(select)
-        }
-        sqlite3_finalize(select)
-        guard result == SQLITE_DONE,
-            let move = prepare("UPDATE items SET rowid = \(nextRowID) WHERE id = ?", in: db)
-        else { return false }
-        defer { sqlite3_finalize(move) }
-        for id in ids {
-            sqlite3_bind_text(move, 1, id, -1, SQLITE_TRANSIENT)
-            let moved = sqlite3_step(move) == SQLITE_DONE
-            sqlite3_reset(move)
-            guard moved else { return false }
-        }
-        return true
-    }
-
     /// A staged blob moves into `imagesDirectory`, making `owns` true so retention reclaims it.
     nonisolated static func importStoredItems(
         inDatabaseAt url: URL, adoptingImagesInto imagesDirectory: URL? = nil,
@@ -1173,7 +1012,7 @@ final class ClipboardStore {
         }
         defer { sqlite3_close_v2(db) }
         // A capture from the poller can hold the write lock; without this the import truncates.
-        sqlite3_busy_timeout(db, busyTimeout)
+        sqlite3_busy_timeout(db, 5_000)
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             return 0
@@ -1227,15 +1066,14 @@ final class ClipboardStore {
             || (try? FileManager.default.copyItem(at: from, to: to)) != nil
     }
 
-    /// Every row, off-main; false if the read stopped early. `READWRITE`: a WAL reader writes `-shm`.
-    @discardableResult
+    /// Past the memory window, off-main. `READWRITE` because a WAL reader still writes `-shm`.
     nonisolated static func forEachStoredItem(
         inDatabaseAt url: URL, _ body: (ClipboardItem) -> Void
-    ) -> Bool {
+    ) {
         var db: OpaquePointer?
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
             sqlite3_close_v2(db)
-            return false
+            return
         }
         defer { sqlite3_close_v2(db) }
         var stmt: OpaquePointer?
@@ -1243,14 +1081,11 @@ final class ClipboardStore {
             SELECT id, kind, text, image_path, created_at, source_app, pinned_at
             FROM items ORDER BY rowid
             """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(stmt) }
-        var result = sqlite3_step(stmt)
-        while result == SQLITE_ROW {
+        while sqlite3_step(stmt) == SQLITE_ROW {
             if let item = row(stmt) { body(item) }
-            result = sqlite3_step(stmt)
         }
-        return result == SQLITE_DONE
     }
 
     nonisolated private static func row(_ stmt: OpaquePointer?) -> ClipboardItem? {

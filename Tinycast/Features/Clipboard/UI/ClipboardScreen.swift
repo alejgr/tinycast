@@ -26,7 +26,8 @@ struct ClipboardScreen: PaletteScreen {
 
     func actions(at selection: Int) -> PopoverMenuContent? {
         guard let item = item(at: selection) else { return nil }
-        return ClipboardActionsMenu.content(item: item, core: core, target: vm.pasteTarget)
+        return ClipboardActionsMenu.content(
+            item: item, core: core, store: store, target: vm.pasteTarget)
     }
 
     func activate(at selection: Int) {
@@ -51,10 +52,6 @@ struct ClipboardScreen: PaletteScreen {
         case .showInFinder:
             guard let item = item(at: selection), item.kind != .text else { return false }
             core.clipboardCoordinator.revealClip(item)
-            return true
-        case .quickLook:
-            guard let item = item(at: selection), item.offersQuickLook else { return false }
-            core.clipboardCoordinator.toggleQuickLook(item)
             return true
         case .edit:
             guard let item = item(at: selection), item.kind == .text else { return false }
@@ -100,7 +97,7 @@ struct ClipboardScreen: PaletteScreen {
     /// ⌘⌫ / ⌃X — the screen owns the chord whether or not a row sits under the selection.
     private func delete(at selection: Int) {
         guard let item = item(at: selection) else { return }
-        core.clipboardCoordinator.delete(item)
+        store.remove(item)
     }
 
     /// ⌃⇧X — mirrors the Actions row, confirmation included; pinned entries go with the rest.
@@ -124,7 +121,8 @@ struct ClipboardScreen: PaletteScreen {
     func body(selection: Int, scroll: ScrollIntent) -> AnyView {
         AnyView(
             content(selection: selection, scroll: scroll)
-                .onChange(of: ClipFollowKey(id: store.items.first?.id, token: vm.followToken)) { old, new in
+                .onChange(of: ClipFollowKey(id: store.items.first?.id, token: vm.followToken)) {
+                    old, new in
                     follow(from: old, to: new)
                 }
         )
@@ -171,7 +169,9 @@ private struct ClipFollowKey: Equatable {
 
 @MainActor
 enum ClipboardActionsMenu {
-    static func content(item: ClipboardItem, core: AppCore, target: PasteTarget?) -> PopoverMenuContent {
+    static func content(
+        item: ClipboardItem, core: AppCore, store: ClipboardStore, target: PasteTarget?
+    ) -> PopoverMenuContent {
         let defaultAction = core.settings.clipboardDefaultAction
         // Chord order puts the default first, beside the ↵ it answers.
         var items: [PopoverMenuItem] = ClipboardChord.allCases.compactMap { chord in
@@ -226,14 +226,6 @@ enum ClipboardActionsMenu {
                     core.clipboardCoordinator.revealClip(item)
                 })
         }
-        if item.offersQuickLook {
-            items.append(
-                PopoverMenuItem(
-                    title: String(localized: "Quick Look"), systemImage: "eye", shortcut: "⌘Y"
-                ) {
-                    core.clipboardCoordinator.toggleQuickLook(item)
-                })
-        }
         if item.kind == .file {
             items.append(
                 PopoverMenuItem(title: String(localized: "Open"), systemImage: "arrow.up.forward.app") {
@@ -249,7 +241,7 @@ enum ClipboardActionsMenu {
                 title: String(localized: "Delete Entry"), systemImage: "trash", startsSection: true,
                 shortcut: "⌃X", isDestructive: true
             ) {
-                core.clipboardCoordinator.delete(item)
+                store.remove(item)
             })
         items.append(
             PopoverMenuItem(

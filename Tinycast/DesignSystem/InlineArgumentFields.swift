@@ -15,7 +15,6 @@ struct InlineArgumentFields: View {
     let arguments: [InlineArgument]
     /// The row's glyph, anchoring the strip to it; nil where that row is already listed.
     let symbol: String?
-    let tint: IconTint
     /// Binding factory keyed by argument id — the values live in `PaletteState.commandArguments`.
     let value: (String) -> Binding<String>
     @FocusState.Binding var focused: String?
@@ -28,7 +27,8 @@ struct InlineArgumentFields: View {
     var body: some View {
         HStack(spacing: metrics.spacing.xs) {
             if let symbol {
-                IconTile(symbol: symbol, tint: tint, extent: IconCache.appIconBody)
+                Image(nsImage: IconCache.symbolIcon(named: symbol))
+                    .resizable()
                     .frame(width: Self.height(metrics), height: Self.height(metrics))
             }
             ForEach(arguments, id: \.id) { argument in

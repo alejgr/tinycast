@@ -27,10 +27,9 @@ enum CustomCommandArgumentsAccessory {
             // Identity per row, so "which fields were left unanswered" starts clean on the next one.
             view: AnyView(
                 InlineArgumentFields(
-                    arguments: arguments, symbol: command.symbol, tint: SettingsTab.commands.tint,
-                    value: value, focused: focus,
+                    arguments: arguments, symbol: command.symbol, value: value, focused: focus,
                     openOptions: { _ in },
-                    // ↵ never runs short, it moves to the required field instead.
+                    // Raycast's rule: ↵ never runs short, it moves to the required field instead.
                     onSubmit: {
                         guard let owed = firstOwed() else { return onSubmit() }
                         focus.wrappedValue = owed

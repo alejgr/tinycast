@@ -12,7 +12,7 @@ struct MessageHUDView: View {
 
     let message: String
     let accessory: Accessory
-    var onCancel: (() -> Void)?
+    var onCancel: (() -> Void)? = nil
     @State private var hovered = false
     @Environment(\.metrics) private var metrics
 

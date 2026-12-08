@@ -22,20 +22,9 @@ private func hotKeyCarbonEventHandler(
     return center.handle(hotKeyID, kind: kind, flagsRaw: flagsRaw)
 }
 
-/// What `HotKeyManager` needs from the Carbon layer, so a suite registers nothing system-wide.
-@MainActor
-protocol HotKeyRegistering: AnyObject {
-    var isPaused: Bool { get set }
-    func register(
-        id: String, shortcut: KeyShortcut, onKeyDown: @escaping (UInt64) -> Void,
-        onKeyUp: (() -> Void)?)
-    func unregister(id: String)
-    func isReservedOutsideApp(_ shortcut: KeyShortcut) -> Bool
-}
-
 /// The Carbon layer only; which shortcuts exist is `HotKeyManager`'s business.
 @MainActor
-final class HotKeyCenter: HotKeyRegistering {
+final class HotKeyCenter {
     private struct Entry {
         let shortcut: KeyShortcut
         let onKeyDown: (UInt64) -> Void
@@ -78,33 +67,6 @@ final class HotKeyCenter: HotKeyRegistering {
         guard let entry = entries.removeValue(forKey: id) else { return }
         if let ref = entry.ref { UnregisterEventHotKey(ref) }
         idToKey.removeValue(forKey: entry.carbonID)
-    }
-
-    func isReservedOutsideApp(_ shortcut: KeyShortcut) -> Bool {
-        var symbolicHotKeys: Unmanaged<CFArray>?
-        if CopySymbolicHotKeys(&symbolicHotKeys) == noErr,
-            let hotKeys = symbolicHotKeys?.takeRetainedValue() as? [[String: Any]],
-            hotKeys.contains(where: {
-                $0[kHISymbolicHotKeyEnabled] as? Bool == true
-                    && $0[kHISymbolicHotKeyCode] as? Int == shortcut.carbonKeyCode
-                    && $0[kHISymbolicHotKeyModifiers] as? Int == shortcut.carbonModifiers
-            })
-        {
-            return true
-        }
-
-        // A second registration in this process would look like an external conflict.
-        let ownID = entries.first { $0.value.shortcut == shortcut && $0.value.ref != nil }?.key
-        if let ownID { deactivate(ownID) }
-        defer { if let ownID { activate(ownID) } }
-
-        var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            UInt32(shortcut.carbonKeyCode), UInt32(shortcut.carbonModifiers),
-            EventHotKeyID(signature: signature, id: 0), GetEventDispatcherTarget(),
-            UInt32(kEventHotKeyExclusive), &ref)
-        if let ref { UnregisterEventHotKey(ref) }
-        return status == eventHotKeyExistsErr
     }
 
     private func activate(_ id: String) {

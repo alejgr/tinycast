@@ -51,17 +51,10 @@ final class CustomWindowSizeCoordinator {
             await core.confirm(
                 title: String(localized: "Delete “\(size.name)”?"),
                 message: String(localized: "Its shortcut and launcher references go with it."),
-                symbol: CustomWindowSize.sfSymbol, confirmTitle: String(localized: "Delete"))
+                symbol: CustomWindowSize.sfSymbol, confirmTitle: String(localized: "Delete")),
+            store.remove(id: id) != nil
         else { return }
-        if let mainApp = core.mainApp {
-            mainApp.send(.deleteCustomWindowSize(id))
-        } else {
-            removeCustomWindowSize(id: id)
-        }
-    }
-
-    func removeCustomWindowSize(id: UUID) {
-        guard let size = store.remove(id: id) else { return }
+        // Unwound only once the row is gone, so a kept record never loses its shortcut.
         removeReferences(ids: [size.id], entryIDs: [size.entryID])
     }
 

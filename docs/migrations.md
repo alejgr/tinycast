@@ -1,33 +1,9 @@
 # Migrations
 
-A migration repairs state that an older release left behind, such as a retired key in
-`settings.json` or an orphaned default. It ships in exactly one stable release and is then deleted,
-so the codebase never carries a history of its past formats.
+Each migration lives in `Tinycast/Migrations/` and runs before its state is read. It must be
+idempotent. Verify changes with the corresponding harness.
 
-## Invariants
-
-- **Every migration lives in `Tinycast/Migrations/`**, one file and one `<Subject>Migration` type
-  each. Its call sites name that type, so deleting the file fails the build at every one of them.
-- **One stable release, then gone.** `Scripts/check-migrations.sh` fails `lint.sh` and the Release
-  workflow once a stable tag (`vX.Y.Z`) contains the commit that added the file. Beta tags do not
-  count: the beta channel runs it on the way to that stable release.
-- **Missing it must be harmless.** A user who skips that release never runs it, so a migration only
-  tidies. A value a later release depends on is never left to one.
-- **Idempotent and silent.** It runs on every launch of its release, does nothing when there is
-  nothing to repair, and reports nothing.
-- **Every live migration has a row below.** The check fails for a file the table does not name.
-
-## Adding one
-
-Write the type in `Migrations/` and call it from `AppCore.start()` before anything reads the state it
-repairs. Cover it with a suite of its own, so deleting it removes a whole file and one row in
-[testing.md](testing.md). Then add its row here.
-
-## Deleting one
-
-When the check fails, delete everything the row lists, then the row.
-
-## Live migrations
-
-| Migration | Repairs | Delete with it |
-| --------- | ------- | -------------- |
+| Migration | Repairs |
+| --- | --- |
+| `RetiredSettingsMigration` | Removes retired preference keys and the old Emoji shortcut. |
+| `BundleIdentifierMigration` | Copies preferences, clipboard history, calculator and launcher history, and window parking state from the previous bundle identifier in each channel. Debug can also import from the original upstream Debug build. The previous build keeps its data. |

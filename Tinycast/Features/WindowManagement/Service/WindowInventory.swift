@@ -61,11 +61,12 @@ enum WindowInventory {
         }
     }
 
-    /// Every app with a user-facing window, bar ours: by bundle, so Settings' own process too.
+    /// Every app with a user-facing window, bar us. By pid, since About flips us to `.regular`.
     static func candidates() -> [NSRunningApplication] {
-        let own = Bundle.main.bundleIdentifier
+        let ownPID = NSRunningApplication.current.processIdentifier
         return NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && !$0.isTerminated && $0.bundleIdentifier != own
+            $0.activationPolicy == .regular && !$0.isTerminated
+                && $0.processIdentifier != ownPID
         }
     }
 

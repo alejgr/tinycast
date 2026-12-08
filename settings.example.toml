@@ -1,0 +1,32 @@
+# Copy to ~/.config/tinycast/settings.toml and edit to suit your workflow.
+# Run Reload Configuration from the launcher to apply edits.
+
+[general]
+launcherShortcut = "ctrl+option+cmd+space"
+reloadShortcut = "ctrl+option+cmd+r"
+
+[applications]
+# Each key is a macOS app bundle identifier.
+"com.apple.Safari" = {}
+"com.apple.calculator" = { shortcut = "ctrl+option+cmd+c" }
+
+[windowManagement]
+enabled = true
+
+[windowManagement.shortcuts]
+# Window shortcuts require Accessibility permission.
+left-half = "ctrl+option+left"
+right-half = "ctrl+option+right"
+
+[quicklinks]
+enabled = true
+showInLauncher = true
+
+[[quicklinks.items]]
+name = "Apple Developer"
+link = "https://developer.apple.com/"
+
+[clipboard]
+# Set enabled to true to start saving clipboard history.
+enabled = false
+# retentionDays = 7

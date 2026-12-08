@@ -42,7 +42,7 @@ struct QuicklinkListScreen: PaletteScreen {
         at selection: Int, focus: FocusState<String?>.Binding
     ) -> PaletteHeaderAccessory? {
         QuicklinkArgumentsAccessory.make(
-            quicklink: quicklink(at: selection), vm: vm, metrics: metrics, focus: focus,
+            quicklink: quicklink(at: selection), core: core, vm: vm, focus: focus,
             placement: .besideSearchField, onOpenOptions: openArgumentOptions,
             onSubmit: { activate(at: selection) })
     }
@@ -59,22 +59,17 @@ struct QuicklinkListScreen: PaletteScreen {
     }
 
     func perform(_ shortcut: PaletteShortcut, at selection: Int) -> Bool {
-        if shortcut == .newItem {
-            core.quicklinkCoordinator.editQuicklink(nil)
-            return true
-        }
         guard let quicklink = quicklink(at: selection) else { return false }
         let coordinator = core.quicklinkCoordinator
         switch shortcut {
-        case .edit: coordinator.editQuicklink(quicklink)
-        case .duplicate: coordinator.duplicateQuicklink(id: quicklink.id)
-        case .copyPath: coordinator.copyQuicklink(id: quicklink.id)
-        case .pin: coordinator.toggleQuicklinkPinned(id: quicklink.id)
-        case .showInFinder: return coordinator.showQuicklinkInFinder(quicklink)
-        case .delete: Task { await coordinator.deleteQuicklink(id: quicklink.id) }
-        default: return false
+        case .copyPath:
+            coordinator.copyQuicklink(id: quicklink.id)
+            return true
+        case .showInFinder:
+            return coordinator.showQuicklinkInFinder(quicklink)
+        default:
+            return false
         }
-        return true
     }
 
     func body(selection: Int, scroll: ScrollIntent) -> AnyView {
@@ -140,40 +135,6 @@ enum QuicklinkActionsMenu {
             ) {
                 core.quicklinkCoordinator.copyQuicklink(id: quicklink.id)
             })
-        items.append(
-            PopoverMenuItem(
-                title: String(localized: "Edit Quicklink"), systemImage: "pencil", startsSection: true,
-                shortcut: "⌘E"
-            ) {
-                core.quicklinkCoordinator.editQuicklink(quicklink)
-            })
-        items.append(
-            PopoverMenuItem(
-                title: String(localized: "Create Quicklink"), systemImage: "plus", shortcut: "⌘N"
-            ) {
-                core.quicklinkCoordinator.editQuicklink(nil)
-            })
-        items.append(
-            PopoverMenuItem(
-                title: String(localized: "Duplicate Quicklink"), systemImage: "plus.square.on.square",
-                shortcut: "⌘D"
-            ) {
-                core.quicklinkCoordinator.duplicateQuicklink(id: quicklink.id)
-            })
-        items.append(
-            quicklink.isPinned
-                ? PopoverMenuItem(
-                    title: String(localized: "Unpin Quicklink"), systemImage: "pin.slash",
-                    startsSection: true, shortcut: "⌘."
-                ) {
-                    core.quicklinkCoordinator.toggleQuicklinkPinned(id: quicklink.id)
-                }
-                : PopoverMenuItem(
-                    title: String(localized: "Pin Quicklink"), systemImage: "pin", startsSection: true,
-                    shortcut: "⌘."
-                ) {
-                    core.quicklinkCoordinator.toggleQuicklinkPinned(id: quicklink.id)
-                })
         if QuicklinkCoordinator.revealablePath(of: quicklink) != nil {
             items.append(
                 PopoverMenuItem(
@@ -183,13 +144,7 @@ enum QuicklinkActionsMenu {
                     core.quicklinkCoordinator.showQuicklinkInFinder(quicklink)
                 })
         }
-        items.append(
-            PopoverMenuItem(
-                title: String(localized: "Delete Quicklink"), systemImage: "trash", startsSection: true,
-                shortcut: "⌃X", isDestructive: true
-            ) {
-                Task { await core.quicklinkCoordinator.deleteQuicklink(id: quicklink.id) }
-            })
         return PopoverMenuContent(header: quicklink.name, items: items)
     }
+
 }

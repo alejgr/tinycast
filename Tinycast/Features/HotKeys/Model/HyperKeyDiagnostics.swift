@@ -1,22 +1,22 @@
 import Foundation
 
-struct HyperKeyDiagnostics: Codable, Equatable, Sendable {
-    struct ConflictingApp: Codable, Equatable, Sendable {
+struct HyperKeyDiagnostics: Equatable, Sendable {
+    struct ConflictingApp: Equatable, Sendable {
         let name: String
         let severity: HyperKeyConflictPolicy.Severity
     }
 
-    struct Takeover: Codable, Equatable, Sendable {
+    struct Takeover: Equatable, Sendable {
         let keyboards: [String]
         let likelyApps: [String]
     }
 
-    struct KeyboardTap: Codable, Equatable, Sendable {
+    struct KeyboardTap: Equatable, Sendable {
         let appName: String
         let isSlow: Bool
     }
 
-    struct SecureInput: Codable, Equatable, Sendable {
+    struct SecureInput: Equatable, Sendable {
         let reportedOwner: String?
         let ownerIsLoginWindow: Bool
         let likelyOwners: [String]

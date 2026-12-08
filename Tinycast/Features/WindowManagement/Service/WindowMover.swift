@@ -329,8 +329,8 @@ final class WindowMover {
             WindowPlacementEngine.screen(containing: applied, in: screens)?.id
             ?? placement.screenID
         memory.commit(
-            key: focused.key, command: command, tile: placement.tile, decision: decision,
-            appliedFrame: applied, screenID: landedOn, now: now, appliedFullScreen: endsFullScreen)
+            key: focused.key, command: command, decision: decision, appliedFrame: applied,
+            screenID: landedOn, now: now, appliedFullScreen: endsFullScreen)
         return !applied.equalTo(current)
     }
 
@@ -383,7 +383,7 @@ final class WindowMover {
     private func requestFullScreen(_ wanted: Bool, on surface: Surface) -> FullScreenRequest? {
         switch surface {
         case .own(let window):
-            // AppKit fullscreens any resizable window unless it opts out, as the Notes panel does.
+            // AppKit fullscreens any resizable window unless it opts out.
             guard window.styleMask.contains(.resizable),
                 window.collectionBehavior.isDisjoint(with: [.fullScreenAuxiliary, .fullScreenNone])
             else { return nil }

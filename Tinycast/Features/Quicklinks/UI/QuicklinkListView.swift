@@ -98,11 +98,11 @@ private struct QuicklinkRow: View {
     }
 
     var body: some View {
-        HStack(spacing: metrics.spacing.lg) {
-            IconTile(
-                symbol: quicklink.symbol, tint: SettingsTab.quicklinks.tint, extent: IconCache.appIconBody
-            )
-            .frame(width: metrics.size.resultRowIcon, height: metrics.size.resultRowIcon)
+        IconCache.observeStyle()
+        return HStack(spacing: metrics.spacing.lg) {
+            Image(nsImage: IconCache.symbolIcon(named: quicklink.symbol))
+                .resizable()
+                .frame(width: metrics.size.resultRowIcon, height: metrics.size.resultRowIcon)
             VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
                 Text(quicklink.name)
                     .font(metrics.typography.rowTitle)
@@ -171,8 +171,18 @@ private struct QuicklinkInfoSection: View {
 
     private struct InfoRow: Identifiable {
         let label: String
-        let value: String
+        let value: Text
         var id: String { label }
+
+        init(label: String, value: String) {
+            self.label = label
+            self.value = Text(value)
+        }
+
+        init(label: String, keycaps: [String]) {
+            self.label = label
+            value = KeyCapChip.inlineText(keycaps)
+        }
     }
 
     /// Relative day plus exact time; shared, `DateFormatter` being expensive to build.
@@ -193,10 +203,10 @@ private struct QuicklinkInfoSection: View {
             rows.append(
                 InfoRow(
                     label: String(localized: "Open With"),
-                    value: AppPresentation.resolve(bundleID: bundleID, in: appIndex).name))
+                    value: appIndex.apps.first { $0.bundleID == bundleID }?.name ?? bundleID))
         }
         if let keycaps = hotKeys.binding(for: .quicklink(id: quicklink.id))?.keycaps {
-            rows.append(InfoRow(label: String(localized: "Shortcut"), value: keycaps.joined()))
+            rows.append(InfoRow(label: String(localized: "Shortcut"), keycaps: keycaps))
         }
         rows.append(
             InfoRow(
@@ -217,7 +227,7 @@ private struct QuicklinkInfoSection: View {
                     HStack(spacing: metrics.spacing.sm) {
                         Text(row.label).foregroundStyle(.secondary)
                         Spacer(minLength: metrics.spacing.lg)
-                        Text(row.value).lineLimit(1).truncationMode(.middle)
+                        row.value.lineLimit(1).truncationMode(.middle)
                     }
                     .font(metrics.typography.keyCap)
                     .padding(.vertical, metrics.spacing.xs)

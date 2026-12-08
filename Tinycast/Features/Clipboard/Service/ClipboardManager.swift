@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class ClipboardManager: PasteboardCaptureControlling {
+final class ClipboardManager {
     /// Marker we attach to the pasteboard when *we* write to it, so polling ignores our own pastes.
     static let internalType = NSPasteboard.PasteboardType("com.tinycast.internal")
 
@@ -82,6 +82,18 @@ final class ClipboardManager: PasteboardCaptureControlling {
         timer = nil
     }
 
+    func textHistoryForQuicklinks() -> [String] {
+        var history = store.items
+            .filter { $0.kind == .text }
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(20)
+            .compactMap(\.text)
+        if let current = NSPasteboard.general.string(forType: .string), current != history.first {
+            history.insert(current, at: 0)
+        }
+        return history
+    }
+
     // Drain first: the real copy must reach history before we overwrite the pasteboard.
     func prepareForTinycastPasteboardMutation() {
         guard isCapturing else { return }
@@ -122,7 +134,7 @@ final class ClipboardManager: PasteboardCaptureControlling {
         return roots + [containers + bundleID + "/"]
     }
 
-    /// Both parameters are injected environment facts, so a suite can drive its own scratch.
+    /// Both parameters are injected environment facts, so a harness can drive its own scratch.
     nonisolated static func fileURLs(
         on pasteboard: NSPasteboard, volatileRoots roots: [String] = volatileRoots
     ) -> [String]? {

@@ -1,23 +1,15 @@
 import AppKit
 import Observation
 
-@MainActor
-protocol CustomCommandHandling: AnyObject {
-    func editCustomCommand(_ command: CustomCommand?)
-    func runCustomCommand(id: UUID, values: [String: String])
-    func deleteCustomCommand(id: UUID) async
-}
-
 /// Owns custom commands: the library, the one run funnel with its gates, and a deletion's cleanup.
 @MainActor
 @Observable
-final class CustomCommandCoordinator: CustomCommandHandling {
+final class CustomCommandCoordinator {
     private(set) var editor: CustomCommandEditorSession?
     private let store: CustomCommandStore
     private let settings: AppSettings
     private let appIndex: AppIndex
     private let paletteCoordinator: PaletteCoordinator
-    private let settingsCoordinator: SettingsCoordinator
     private let hotKeys: HotKeyManager
     private let favorites: FavoritesStore
     private let visibility: VisibilityStore
@@ -29,8 +21,7 @@ final class CustomCommandCoordinator: CustomCommandHandling {
     @ObservationIgnored private lazy var outputPresenter = CommandOutputPresenter(
         activation: activationPolicy,
         rerun: { [unowned self] in self.rerunOutput(id: $0) },
-        stop: { [unowned self] in self.stopOutputRun(id: $0) },
-        openSettings: { [unowned self] in self.settingsCoordinator.showSettings(tab: .commands) })
+        stop: { [unowned self] in self.stopOutputRun(id: $0) })
     private let activationPolicy: ActivationPolicy
     /// Superseding never touches it — only the button ends a command.
     private var liveRun: (id: UUID, stop: @Sendable () -> Void)?
@@ -42,7 +33,6 @@ final class CustomCommandCoordinator: CustomCommandHandling {
         settings: AppSettings,
         appIndex: AppIndex,
         paletteCoordinator: PaletteCoordinator,
-        settingsCoordinator: SettingsCoordinator,
         hotKeys: HotKeyManager,
         favorites: FavoritesStore,
         visibility: VisibilityStore,
@@ -55,7 +45,6 @@ final class CustomCommandCoordinator: CustomCommandHandling {
         self.settings = settings
         self.appIndex = appIndex
         self.paletteCoordinator = paletteCoordinator
-        self.settingsCoordinator = settingsCoordinator
         self.hotKeys = hotKeys
         self.favorites = favorites
         self.visibility = visibility
@@ -98,10 +87,8 @@ final class CustomCommandCoordinator: CustomCommandHandling {
         guard settings.customCommandsEnabled, let editor, editor.canSave else { return }
         do {
             var draft = editor.draft()
-            let confirmation: String
             if editor.original == nil {
                 try addCustomCommand(draft)
-                confirmation = String(localized: "Command created")
             } else {
                 guard let current = store.command(id: editor.id) else {
                     editor.errorMessage = String(
@@ -110,10 +97,8 @@ final class CustomCommandCoordinator: CustomCommandHandling {
                 }
                 draft.isEnabled = current.isEnabled
                 try updateCustomCommand(draft)
-                confirmation = String(localized: "Command saved")
             }
             cancelCustomCommandEditing()
-            core.showMessage(confirmation)
         } catch {
             editor.errorMessage = error.localizedDescription
         }
@@ -176,15 +161,6 @@ final class CustomCommandCoordinator: CustomCommandHandling {
                 symbol: command.iconSymbol ?? CustomCommand.sfSymbol,
                 confirmTitle: String(localized: "Delete"))
         else { return }
-        if let mainApp = core.mainApp {
-            mainApp.send(.deleteCustomCommand(id))
-        } else {
-            removeCustomCommand(id: id)
-        }
-    }
-
-    func removeCustomCommand(id: UUID) {
-        guard let command = store.command(id: id) else { return }
         removeCustomCommandReferences(ids: [id], entryIDs: [command.entryID])
         store.remove(id: id)
     }
@@ -269,6 +245,7 @@ final class CustomCommandCoordinator: CustomCommandHandling {
 
     /// The one funnel, so no entry point skips a required value or the confirmation.
     func runCustomCommand(id: UUID, values: [String: String] = [:]) {
+        // Also the feature switch: with it off a registered hotkey must run nothing.
         guard settings.customCommandsEnabled else { return }
         guard let command = store.command(id: id), command.isEnabled else { return }
         guard let arguments = command.positionalValues(from: values) else {
@@ -387,14 +364,10 @@ final class CustomCommandCoordinator: CustomCommandHandling {
             }
             return
         }
-        let hint = shellEnvironmentHint(command: command, result: result)
-        guard
-            await core.reportFailure(
-                title: String(localized: "“\(command.name)” Failed"),
-                message: failureMessage(command: command, result: result),
-                symbol: command.symbol, recovery: hint == nil ? nil : String(localized: "Open Settings…"))
-        else { return }
-        settingsCoordinator.showSettings(tab: .commands)
+        await core.showNotice(
+            title: String(localized: "“\(command.name)” Failed"),
+            message: failureMessage(command: command, result: result),
+            symbol: command.symbol, tone: .danger)
     }
 
     private func summary(of result: ShellCommandResult) -> String {

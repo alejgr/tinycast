@@ -6,15 +6,16 @@ enum QuicklinkArgumentsAccessory {
     /// Nil when the selected quicklink asks for nothing, which is every link without a placeholder.
     static func make(
         quicklink: Quicklink?,
+        core: AppCore,
         vm: PaletteState,
-        metrics: InterfaceMetrics,
         focus: FocusState<String?>.Binding,
         placement: PaletteHeaderAccessory.Placement,
         onOpenOptions: @escaping (String) -> Void,
         onSubmit: @escaping () -> Void
     ) -> PaletteHeaderAccessory? {
         guard let quicklink else { return nil }
-        let arguments = SnippetTemplateEngine.declaredArguments(in: quicklink.link).map {
+        let metrics = core.settings.interfaceSize.metrics
+        let arguments = QuicklinkTemplate.declaredArguments(in: quicklink.link).map {
             InlineArgument(
                 id: $0.name, title: $0.name, options: $0.options, isOptional: $0.isOptional)
         }
@@ -40,8 +41,7 @@ enum QuicklinkArgumentsAccessory {
             // Identity per row, so which fields were left unanswered resets on the next one.
             view: AnyView(
                 InlineArgumentFields(
-                    arguments: arguments, symbol: symbol, tint: SettingsTab.quicklinks.tint,
-                    value: value, focused: focus,
+                    arguments: arguments, symbol: symbol, value: value, focused: focus,
                     openOptions: onOpenOptions, onSubmit: onSubmit
                 )
                 .id(quicklink.entryID))
@@ -50,7 +50,7 @@ enum QuicklinkArgumentsAccessory {
 
     static func values(for quicklink: Quicklink, vm: PaletteState) -> [String: String] {
         var values: [String: String] = [:]
-        for argument in SnippetTemplateEngine.declaredArguments(in: quicklink.link) {
+        for argument in QuicklinkTemplate.declaredArguments(in: quicklink.link) {
             let typed =
                 vm.commandArguments[
                     PaletteState.argumentKey(quicklink.entryID, argument.name)] ?? ""

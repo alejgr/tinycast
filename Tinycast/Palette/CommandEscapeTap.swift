@@ -22,29 +22,10 @@ private func commandEscapeTapCallback(
 
 @MainActor
 final class CommandEscapeTap {
-    /// The two CoreGraphics calls the worker makes, so a suite can install a tap of its own.
-    struct Installer: Sendable {
-        let create:
-            @Sendable (
-                CGEventTapLocation, CGEventTapPlacement, CGEventTapOptions, CGEventMask,
-                CGEventTapCallBack, UnsafeMutableRawPointer?
-            ) -> CFMachPort?
-        let enable: @Sendable (CFMachPort, Bool) -> Void
-
-        static let hid = Installer(
-            create: {
-                CGEvent.tapCreate(
-                    tap: $0, place: $1, options: $2, eventsOfInterest: $3, callback: $4, userInfo: $5)
-            },
-            enable: { CGEvent.tapEnable(tap: $0, enable: $1) })
-    }
-
-    private let installer: Installer
     private let onChord: @MainActor @Sendable () -> Void
     private var session: Session?
 
-    init(installer: Installer = .hid, onChord: @escaping @MainActor @Sendable () -> Void) {
-        self.installer = installer
+    init(onChord: @escaping @MainActor @Sendable () -> Void) {
         self.onChord = onChord
     }
 
@@ -60,7 +41,7 @@ final class CommandEscapeTap {
 
     func enable() {
         guard session?.isActive != true else { return }
-        let session = Session(installer: installer, onChord: onChord)
+        let session = Session(onChord: onChord)
         self.session = session
         let thread = Thread { session.run() }
         thread.name = "com.tinycast.command-escape"
@@ -86,11 +67,9 @@ final class CommandEscapeTap {
         }
 
         private let state = Mutex(State())
-        private let installer: Installer
         private let onChord: @MainActor @Sendable () -> Void
 
-        init(installer: Installer, onChord: @escaping @MainActor @Sendable () -> Void) {
-            self.installer = installer
+        init(onChord: @escaping @MainActor @Sendable () -> Void) {
             self.onChord = onChord
         }
 
@@ -117,13 +96,16 @@ final class CommandEscapeTap {
                     }
                 }
                 guard isActive,
-                    let port = installer.create(
-                        .cghidEventTap, .headInsertEventTap, .defaultTap,
-                        1 << CGEventType.keyDown.rawValue, commandEscapeTapCallback,
-                        Unmanaged.passUnretained(self).toOpaque())
+                    let port = CGEvent.tapCreate(
+                        tap: .cghidEventTap,
+                        place: .headInsertEventTap,
+                        options: .defaultTap,
+                        eventsOfInterest: 1 << CGEventType.keyDown.rawValue,
+                        callback: commandEscapeTapCallback,
+                        userInfo: Unmanaged.passUnretained(self).toOpaque())
                 else { return }
                 defer {
-                    installer.enable(port, false)
+                    CGEvent.tapEnable(tap: port, enable: false)
                     CFMachPortInvalidate(port)
                 }
                 guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0),
@@ -144,7 +126,7 @@ final class CommandEscapeTap {
         func reenable() {
             state.withLock { state in
                 guard state.isActive, let port = state.installation?.port else { return }
-                installer.enable(port, true)
+                CGEvent.tapEnable(tap: port, enable: true)
             }
         }
 

@@ -19,26 +19,23 @@ final class DeepLinkCoordinator {
     private let settings: AppSettings
     private let hotKeys: HotKeyManager
     private let paletteCoordinator: PaletteCoordinator
-    private let settingsCoordinator: SettingsCoordinator
     private unowned let core: AppCore
     private var isAskingConsent = false
 
     init(
         scheme: String, settings: AppSettings, hotKeys: HotKeyManager,
-        paletteCoordinator: PaletteCoordinator, settingsCoordinator: SettingsCoordinator,
+        paletteCoordinator: PaletteCoordinator,
         core: AppCore
     ) {
         self.scheme = scheme
         self.settings = settings
         self.hotKeys = hotKeys
         self.paletteCoordinator = paletteCoordinator
-        self.settingsCoordinator = settingsCoordinator
         self.core = core
     }
 
     func handles(_ url: URL) -> Bool {
         url.scheme?.lowercased() == scheme
-            && url.host(percentEncoded: false)?.lowercased() != DeepLink.extensionsHost
     }
 
     func open(_ url: URL, source: DeepLinkSource = .outside) {
@@ -46,15 +43,6 @@ final class DeepLinkCoordinator {
         switch link {
         case .launcher(let text):
             openLauncher(typing: text, source: source)
-        case .settings(let slug):
-            guard let tab = SettingsTab(slug: slug) else { return reportUnknownLink() }
-            settingsCoordinator.showSettings(tab: tab)
-        case .note(let name):
-            guard isAllowed(.command(.showNotes)) else { return }
-            core.notesCoordinator.open(NoteID(rawValue: name))
-        case .chat(let id):
-            guard isAllowed(.command(.aiChat)) else { return }
-            core.aiChatCoordinator.showChat(id: id)
         case .windowSize(let size):
             runWindowSize(size, source: source)
         case .entry(let action, let input):
@@ -67,16 +55,6 @@ final class DeepLinkCoordinator {
     /// Typed field values ride along, so the link fills the fields as they were.
     func url(forEntryID entryID: String, values: [String: String] = [:]) -> URL? {
         DeepLink.url(forEntryID: entryID, scheme: scheme, input: typedInput(values, entryID: entryID))
-    }
-
-    func copyLink(toNote id: NoteID) {
-        guard let url = DeepLink.url(forNote: id.rawValue, scheme: scheme) else { return }
-        copy(url)
-    }
-
-    func copyLink(toChat id: UUID) {
-        guard let url = DeepLink.url(forChat: id, scheme: scheme) else { return }
-        copy(url)
     }
 
     func copy(_ url: URL) {
@@ -275,20 +253,6 @@ final class DeepLinkCoordinator {
 
     private func runCommand(_ id: CommandID, with input: DeepLinkInput) -> Bool {
         switch id {
-        case .createQuicklink:
-            return createQuicklinks(from: input)
-        case .createSnippet:
-            return createSnippets(from: input)
-        case .createNote:
-            guard let text = input.contextFields?["text"] ?? input.fallbackText else { return false }
-            hidePalette()
-            core.notesCoordinator.createNote(text: text)
-            return true
-        case .aiChat:
-            guard let text = input.fallbackText else { return false }
-            hidePalette()
-            core.aiChatCoordinator.showWindow(appendingDraft: text)
-            return true
         default:
             guard let text = input.fallbackText else { return false }
             return open(id, with: text)
@@ -299,64 +263,15 @@ final class DeepLinkCoordinator {
     private func open(_ id: CommandID, with text: String) -> Bool {
         switch id {
         case .clipboardHistory: paletteCoordinator.togglePalette(mode: .clipboard, seeding: text)
-        case .searchEmoji: paletteCoordinator.togglePalette(mode: .emoji, seeding: text)
         case .calculatorHistory:
             paletteCoordinator.togglePalette(mode: .calculatorHistory, seeding: text)
         case .searchQuicklinks: paletteCoordinator.togglePalette(mode: .quicklinks, seeding: text)
-        case .searchFiles: core.fileSearchCoordinator.show(query: text)
-        case .define: core.dictionaryCoordinator.show(term: text)
-        case .quickAI: core.quickAICoordinator.show(draft: text)
-        case .searchSnippets: core.snippetCoordinator.showSnippets(query: text)
         case .searchCustomCommands: core.customCommandCoordinator.showCustomCommands(query: text)
         case .searchMenuItems: core.menuSearchCoordinator.show(query: text)
         case .switchWindows: core.windowSwitchCoordinator.show(query: text)
         default: return false
         }
         return true
-    }
-
-    /// One object fills the editor, a list is a batch that asks first; `fallbackText` is the link.
-    private func createQuicklinks(from input: DeepLinkInput) -> Bool {
-        if case .list(let list) = input.context {
-            let offered = list.map {
-                Quicklink(
-                    name: $0["name"] ?? "", link: $0["link"] ?? "",
-                    openWithBundleID: installedBundleID($0["openWith"]))
-            }
-            Task { await core.quicklinkCoordinator.importQuicklinks(offered: offered) }
-            return true
-        }
-        let fields = input.contextFields ?? [:]
-        guard let link = fields["link"] ?? input.fallbackText else { return false }
-        core.quicklinkCoordinator.createQuicklink(
-            name: fields["name"] ?? "", link: link, openWithBundleID: installedBundleID(fields["openWith"]))
-        return true
-    }
-
-    /// As for quicklinks, with `fallbackText` as the snippet's text.
-    private func createSnippets(from input: DeepLinkInput) -> Bool {
-        if case .list(let list) = input.context {
-            let offered = list.compactMap { fields -> Snippet? in
-                guard let name = fields["name"], let text = fields["text"], !name.isEmpty, !text.isEmpty
-                else { return nil }
-                return Snippet(
-                    name: name, text: text, keyword: fields["keyword"].flatMap { $0.isEmpty ? nil : $0 })
-            }
-            Task { await core.snippetCoordinator.importSnippets(offered: offered) }
-            return true
-        }
-        let fields = input.contextFields ?? [:]
-        guard let text = fields["text"] ?? input.fallbackText else { return false }
-        core.snippetCoordinator.createSnippet(
-            name: fields["name"] ?? "", text: text, keyword: fields["keyword"] ?? "")
-        return true
-    }
-
-    /// Only an app that is installed, so a link can't leave a quicklink pointing at nothing.
-    private func installedBundleID(_ bundleID: String?) -> String? {
-        bundleID.flatMap {
-            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) == nil ? nil : $0
-        }
     }
 
     private func openQuicklink(id: UUID, with input: DeepLinkInput) -> Bool {
@@ -366,7 +281,7 @@ final class DeepLinkCoordinator {
             core.quicklinkCoordinator.openQuicklink(id: id, filling: text)
             return true
         }
-        let names = SnippetTemplateEngine.declaredArguments(in: quicklink.link).map(\.name)
+        let names = QuicklinkTemplate.declaredArguments(in: quicklink.link).map(\.name)
         let values = input.fieldValues(names: names, fieldID: { names[$0] })
         core.quicklinkCoordinator.openQuicklink(id: id, values: values)
         return true
