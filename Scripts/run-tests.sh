@@ -237,6 +237,7 @@ run PaletteEscapeTests     Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Features/Quicklinks/Model/QuicklinkDestination.swift \
                            Tinycast/Features/CustomCommands/Model/CustomCommand.swift
 run PaletteNavigationTests Tinycast/Palette/PaletteState.swift \
+                           Tinycast/Palette/PaletteCoordinator.swift \
                            Tinycast/DesignSystem/Scrolling/ScrollIntent.swift \
                            Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/HoverArming.swift \

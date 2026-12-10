@@ -65,7 +65,10 @@ Window activation does not request another search refocus after a shortcut's arg
 Closing a palette menu explicitly restores search focus after its panel returns key status.
 `prepare` is one of four motions over the screen — see [Navigation](#navigation).
 
-Hiding the palette schedules a return to the launcher. Reopening it before the configured delay preserves the current screen.
+Hiding the palette schedules a return to the launcher. Before the configured delay expires, a
+shortcut can restore the state of the screen it opens. The launcher shortcut always opens root
+search when the palette is hidden or showing another screen, and closes it when root search is
+already visible. Reopening the app or using an unseeded launcher link can restore the last screen.
 
 Each `PaletteMode` maps to one type conforming to `PaletteScreen`, and the protocol is what keeps the
 selection invariant honest: a screen exposes `rows` as its single source of visible order, and the
@@ -103,9 +106,8 @@ one rule: a palette already on screen is being _navigated_, so the current scree
 becomes the step back; a hidden one is being _summoned_, so the new screen is a root with nothing
 behind it. Every mode command and every global hotkey funnels through `showPalette`, which calls it —
 so typing "Clipboard History" at the root and pressing ↵ leaves a step back to the search that found
-it, while the Clipboard History hotkey does not. **The launcher is the exception, because it is the
-root** — ⌘Space over an open clipboard opens the root search with nothing behind it, rather than
-stacking the launcher over the screen it replaced. Nothing per-feature encodes this.
+it, while the Clipboard History hotkey does not. **The launcher always opens as the root.**
+Pressing its shortcut while clipboard history is open replaces that screen and clears the back stack.
 
 `PaletteState` holds the screens below `mode` as `[PaletteFrame]` — mode, query and selection, enough
 that returning looks like never having left — and offers four motions over it:

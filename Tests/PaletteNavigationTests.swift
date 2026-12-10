@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 
 /// Going back has to look like never having left: same screen, same query, same row.
@@ -31,6 +31,7 @@ struct PaletteNavigationTests {
         scrollingDisarms()
         driftDoesNotRearm()
         theDisarmTokenClearsLitRows()
+        launcherShortcutTargetsRoot()
 
         let vm = searchingLauncher()
         expect(!vm.canGoBack, "a prepared screen is a root with nothing behind it")
@@ -157,9 +158,48 @@ struct PaletteNavigationTests {
             hopped.pop() && hopped.mode == .launcher && hopped.query == "clipboard",
             "and the screen it crossed from is the step back")
 
+        print("\(passes) passed, \(failures) failed")
+        if failures > 0 { exit(1) }
     }
 
     static let rest = CGPoint(x: 400, y: 300)
+
+    static func launcherShortcutTargetsRoot() {
+        let state = PaletteState()
+        let window = PaletteWindowController()
+        let coordinator = PaletteCoordinator(
+            palette: state, settings: AppSettings(), appIndex: AppIndex(),
+            menuSearch: MenuSearchSession(), windowSwitch: WindowSwitchSession(),
+            windowController: window)
+
+        coordinator.togglePalette(mode: .clipboard)
+        expect(coordinator.isShowing(.clipboard), "the clipboard shortcut opens clipboard history")
+        state.query = "draft"
+        coordinator.togglePalette(mode: .clipboard)
+        coordinator.togglePalette(mode: .clipboard)
+        expect(
+            coordinator.isShowing(.clipboard) && state.query == "draft",
+            "the clipboard shortcut still restores its own recent query")
+        state.query = ""
+        coordinator.hidePalette()
+        coordinator.togglePalette()
+        expect(
+            coordinator.isShowing(.launcher) && !state.canGoBack,
+            "the launcher shortcut opens root search during the clipboard preservation delay")
+
+        coordinator.showPalette(mode: .launcher)
+        state.query = "Safari"
+        coordinator.togglePalette()
+        expect(!coordinator.isVisible, "the launcher shortcut closes an open launcher")
+        coordinator.togglePalette()
+        expect(state.query == "Safari", "the launcher shortcut still restores its own recent query")
+
+        coordinator.togglePalette(mode: .clipboard)
+        coordinator.togglePalette()
+        expect(
+            coordinator.isShowing(.launcher) && !state.canGoBack,
+            "the launcher shortcut replaces an open clipboard with root search")
+    }
 
     /// A palette shown with the pointer already resting over a row: disarmed, anchored there.
     static func shown() -> PaletteState {
@@ -244,4 +284,61 @@ struct PaletteNavigationTests {
         expect(
             state.hoverDisarmToken == quiet, "and arming is silent: pointer movement never rebuilds")
     }
+}
+
+@MainActor
+final class PaletteWindowController {
+    var isVisible = false
+    var isPoppedToRoot = false
+    var visibleFrame: CGRect? { nil }
+    var anchorView: NSView? { nil }
+    var previousApp: NSRunningApplication? { nil }
+    var previousOwnWindow: NSWindow? { nil }
+    private var preserved = false
+
+    func show() { isVisible = true }
+    func hide(restoreFocus: Bool) {
+        isVisible = false
+        preserved = true
+    }
+    func consumePreservedState() -> Bool {
+        defer { preserved = false }
+        return preserved
+    }
+    func popToRootNow() { preserved = false }
+    func applyCollapsed(_ collapsed: Bool) {}
+    func beginDrag() {}
+    func endDrag() {}
+}
+
+@MainActor
+final class AppSettings {
+    var compactMode = false
+}
+
+@MainActor
+final class AppIndex {
+    func refresh() async {}
+}
+
+struct AppEntry {
+    let id: String
+    let name: String
+}
+
+@MainActor
+final class MenuSearchSession {
+    func reset() {}
+    func filter(_ query: String) {}
+}
+
+@MainActor
+final class WindowSwitchSession {
+    func reset() {}
+    func filter(_ query: String) {}
+}
+
+@MainActor
+enum FrontmostApp {
+    static var current: NSRunningApplication? { nil }
 }

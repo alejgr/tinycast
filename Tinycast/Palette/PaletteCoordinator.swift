@@ -51,11 +51,7 @@ final class PaletteCoordinator {
     }
 
     func togglePalette() {
-        if isShowing(.launcher) {
-            hidePalette()
-        } else {
-            showPalette(mode: .launcher, restoreAnyMode: true)
-        }
+        togglePalette(mode: .launcher)
     }
 
     /// A carried query always opens: it is new input, not the second press that would close.
