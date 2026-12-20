@@ -510,6 +510,7 @@ final class AppCore {
             settings: settings,
             shortcuts: shortcuts, launcher: launcher,
             quicklinks: QuicklinkSettingsFile(store: quicklinks, shortcuts: shortcuts),
+            customCommands: CustomCommandSettingsFile(store: customCommands, shortcuts: shortcuts),
             windowManagement: WindowManagementSettingsFile(
                 sizes: customWindowSizes, layouts: windowLayouts, rooms: rooms, aliases: aliases,
                 shortcuts: shortcuts))

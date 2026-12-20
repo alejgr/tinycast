@@ -7,12 +7,14 @@ enum SettingsFileSchema {
         settings: AppSettings,
         shortcuts: HotKeySettingsFile, launcher: LauncherSettingsFile,
         quicklinks: QuicklinkSettingsFile,
+        customCommands: CustomCommandSettingsFile,
         windowManagement: WindowManagementSettingsFile
     ) -> [SettingsFileBinding] {
         SettingsFileKey.allCases.map { key in
             binding(
                 for: key, settings: settings,
-                shortcuts: shortcuts, launcher: launcher, quicklinks: quicklinks, windowManagement: windowManagement)
+                shortcuts: shortcuts, launcher: launcher, quicklinks: quicklinks,
+                customCommands: customCommands, windowManagement: windowManagement)
         }
     }
 
@@ -20,6 +22,7 @@ enum SettingsFileSchema {
         for key: SettingsFileKey, settings: AppSettings,
         shortcuts: HotKeySettingsFile,
         launcher: LauncherSettingsFile, quicklinks: QuicklinkSettingsFile,
+        customCommands: CustomCommandSettingsFile,
         windowManagement: WindowManagementSettingsFile
     ) -> SettingsFileBinding {
         func bind<Root: AnyObject, Value: SettingsFileValue>(
@@ -65,6 +68,9 @@ enum SettingsFileSchema {
         case .quicklinkPassesSelectedText: return bind(settings, \.quicklinkPassesSelectedText)
         case .quicklinkCommands: return launcher.commandsBinding(for: key, owner: .quicklinks)
         case .quicklinkItems: return quicklinks.binding
+        case .customCommandsEnabled: return bind(settings, \.customCommandsEnabled)
+        case .customCommandsShowInLauncher: return bind(settings, \.customCommandsShowInLauncher)
+        case .customCommandItems: return customCommands.binding
         case .navigationEnabled: return bind(settings, \.navigationEnabled)
         case .navigationCommands: return launcher.commandsBinding(for: key, owner: .navigation)
         case .windowManagementEnabled: return bind(settings, \.windowManagementEnabled)

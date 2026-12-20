@@ -234,6 +234,15 @@ final class CustomCommandStore {
         return removed
     }
 
+    /// Replaces the whole set from the settings file; one invalid record aborts the batch.
+    func applyFileRecords(_ records: [CustomCommand]) throws {
+        var library: [CustomCommand] = []
+        for record in records {
+            library.append(try validated(record, against: library))
+        }
+        commit(library)
+    }
+
     /// Replaces the whole set on backup import, dropping invalid and duplicate records.
     @discardableResult
     func replace(with newCommands: [CustomCommand]) -> Int {

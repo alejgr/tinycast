@@ -18,6 +18,7 @@ struct LauncherSettingsFileTests {
         testMovedShortcut()
         try testReloadShortcut()
         try testQuicklinksInTOML()
+        try testCustomCommandsInTOML()
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
@@ -67,6 +68,35 @@ struct LauncherSettingsFileTests {
         check("rereading the link preserves its identity", binding.write(items).isEmpty && store.quicklinks == [quicklink])
         check("clearing the file list succeeds", binding.write(.array([])).isEmpty)
         check("clearing the file list releases its shortcut", fixture.hotKeys.binding(for: action) == nil)
+    }
+
+    private static func testCustomCommandsInTOML() throws {
+        let fixture = Fixture()
+        let suite = "custom-command-settings-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = CustomCommandStore(defaults: defaults)
+        let binding = CustomCommandSettingsFile(store: store, shortcuts: fixture.shortcuts).binding
+        let file = """
+            [[customCommands.items]]
+            name = "Send to Rex"
+            command = "/tmp/send-to-rex.sh"
+            shortcut = "\(chordText)"
+            """
+        let parsed = try SettingsFileFormat.parse(Data(file.utf8), fileExtension: "toml")
+        guard let items = parsed.values[.customCommandItems] else {
+            return check("TOML reads custom commands", false)
+        }
+        check("TOML custom commands load into the store", binding.write(items).isEmpty)
+        check("the custom command shortcut commits", fixture.shortcuts.commit().isEmpty)
+        guard let command = store.commands.first else { return check("a custom command is loaded", false) }
+        let action = HotKeyAction.customCommand(id: command.id)
+        check("the shortcut belongs to the custom command", fixture.hotKeys.binding(for: action) == chord)
+        check(
+            "rereading preserves custom command identity",
+            binding.write(items).isEmpty && store.commands == [command])
+        check("clearing custom commands succeeds", binding.write(.array([])).isEmpty)
+        check("clearing custom commands releases its shortcut", fixture.hotKeys.binding(for: action) == nil)
     }
 
     private static func testInvalidRecords() {
