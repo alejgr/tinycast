@@ -38,7 +38,7 @@ final class AppCore {
 
     private static func supportsHotKeyAction(_ action: HotKeyAction) -> Bool {
         switch action {
-        case .togglePalette, .app, .quicklink, .windowCommand, .windowLayout, .windowRoom, .customWindowSize,
+        case .togglePalette, .app, .quicklink, .customCommand, .windowCommand, .windowLayout, .windowRoom, .customWindowSize,
             .systemAction(id: .sleep):
             return true
         case .command(let command):
